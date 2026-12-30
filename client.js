@@ -7,13 +7,18 @@ window.__ModuleLoader__.load({
     const NAME = 'dsh-ui-plus';
     const STORAGE_KEY = `${NAME}:prefs:v1`;
     /* 发版时与 package.json 的 version 一起改：设置页底部会显示这两个值 */
-    const VERSION = '0.1.0';
+    const VERSION = '0.2.0';
     const UPDATED = '2026-12-30';
     const DEFAULTS = {
       radiusDensity: true,
       invertNewSession: true,
       dimSessions: true,
       enabled: true,
+      windowMemory: false,
+      windowPosition: true,
+      windowSize: true,
+      windowMaximized: true,
+      windowDisplay: true,
       hideLogo: false,
       winFont: false,
       softenDarkText: true,
@@ -362,6 +367,10 @@ html[data-dcc-session-delete="on"] [data-slot="sidebar.workspaces.session.menu.i
   cursor: pointer;
 }
 .dcc-action:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.dcc-window-controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 2px 12px; }
+.dcc-window-controls .dcc-action:disabled { opacity: .45; }
+.dcc-window-status { padding: 4px 2px 12px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.dcc-window-status[role="alert"] { color: var(--dsw-alias-state-warn-primary, #b57616); }
 /* 总开关关闭时，下面所有分组置灰且不可操作（第一个组是总开关本身，跳过） */
 html[data-dcc-enabled="off"] .dcc-page .dcc-group:not(.dcc-primary) {
   opacity: .4;
@@ -3583,6 +3592,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           type: 'checkbox',
           className: 'dcc-input',
           checked: props.checked,
+          disabled: props.disabled,
           onChange: (event) => props.onChange(event.target.checked),
           'aria-label': props.title,
         }),
@@ -3616,6 +3626,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           props.desc ? h('div', { className: 'dcc-row-desc' }, props.desc) : null),
         h(Switch, {
           checked: props.checked,
+          disabled: props.disabled,
           onChange: props.disabled ? () => {} : props.onChange,
           title: props.title,
         }));
@@ -3642,6 +3653,86 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         }, props.label));
     }
 
+    function windowsDesktop() {
+      return typeof window !== 'undefined' && !!window.dshDesktop &&
+        (document.documentElement.hasAttribute('data-windows-titlebar') || /^(win32|windows)$/i.test(document.documentElement.dataset.platform || '') || /^Win/i.test(navigator.platform || ''));
+    }
+
+    async function windowCommand(action, prefs) {
+      try {
+        const response = await fetch('/api/dsh-ui-plus/window-memory', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, options: {
+            position: prefs.windowPosition, size: prefs.windowSize,
+            maximized: prefs.windowMaximized, display: prefs.windowDisplay,
+          } }),
+        });
+        return response.ok ? await response.json() : { error: 'unavailable' };
+      } catch { return { error: 'unavailable' }; }
+    }
+
+    function WindowPanel({ prefs, update, zh }) {
+      const t = (cn, en) => zh ? cn : en;
+      const [status, setStatus] = React.useState({});
+      const [busy, setBusy] = React.useState(false);
+      const active = prefs.enabled && prefs.windowMemory;
+      const revision = React.useRef(0);
+      async function run(action) {
+        const id = ++revision.current;
+        setBusy(true);
+        let result = await windowCommand(action, prefs);
+        if (id !== revision.current) return;
+        if (!result.error && (action === 'restore' || action === 'reset')) {
+          await new Promise(resolve => window.setTimeout(resolve, 650));
+          if (id !== revision.current) return;
+          result = await windowCommand('status', prefs);
+        }
+        if (id !== revision.current) return;
+        setStatus({ ...result, action });
+        setBusy(false);
+      }
+      React.useEffect(() => {
+        if (active) void run('sync');
+        else { setBusy(false); setStatus({}); }
+        return () => { revision.current++; };
+      }, [active, prefs.windowPosition, prefs.windowSize, prefs.windowMaximized, prefs.windowDisplay]);
+      const { error, state, action } = status;
+      const errors = {
+        conflict: t('独立版窗口记忆仍在运行。请先在独立版设置中关闭守护，再点击刷新。', 'Turn off the standalone window keeper in its settings, then refresh.'),
+        waiting: t('等待主窗口显示。', 'Waiting for the main window.'),
+        busy: t('窗口正在调整，请稍后再试。', 'The window is moving. Try again shortly.'),
+        empty: t('尚无有效记录，请先保存窗口。', 'Save a window before restoring it.'),
+        storage: t('无法读写窗口记录，请检查本地应用数据目录。', 'Cannot access local window data.'),
+        koffi: t('当前桌面版未提供可用的 Koffi。', 'Koffi is unavailable in this desktop build.'),
+        restore: t('恢复后的位置或大小与预期不符，请重新检查。', 'Restored bounds differ from the saved layout.'),
+      };
+      const labels = {
+        save: t('已保存', 'Saved'), restore: t('已恢复', 'Restored'), reset: t('已居中重置', 'Reset and centered'),
+      };
+      const toggle = (key, title, desc) => h(Row, {
+        title, desc, checked: prefs[key], disabled: !prefs.enabled || (key !== 'windowMemory' && !active),
+        onChange: update(key),
+      });
+      const button = (key, label) => h('button', {
+        type: 'button', className: 'dcc-action', disabled: busy || (key !== 'status' && !status.running), onClick: () => run(key),
+      }, label);
+      return h('div', { className: 'dcc-group dcc-window-memory' },
+        h('div', { className: 'dcc-group-title' }, t('窗口记忆', 'Window memory')),
+        toggle('windowMemory', t('启用窗口记忆', 'Remember window layout'),
+          t('自动保存窗口变化，下次打开 DSH 时恢复。首次启用会尝试导入独立版的记录。', 'Save changes and restore on startup. Existing Window Keeper bounds are imported on first use.')),
+        toggle('windowPosition', t('记住窗口位置', 'Restore position')),
+        toggle('windowSize', t('记住窗口大小', 'Restore size')),
+        toggle('windowMaximized', t('记住最大化状态', 'Restore maximized state')),
+        toggle('windowDisplay', t('记住所在显示器', 'Restore display')),
+        active && h('div', { className: 'dcc-window-status', role: error ? 'alert' : 'status' },
+          busy ? t('正在处理…', 'Working…') : error ? errors[error] || t('窗口服务不可用，请重启 DSH 或检查桌面版兼容性。', 'Window service unavailable. Restart DSH or check desktop compatibility.')
+            : state ? [labels[action] || t('监听中', 'Listening'), `${state.width} × ${state.height}`, `X ${state.x}  Y ${state.y}`,
+              state.maximized ? t('最大化', 'Maximized') : t('普通窗口', 'Normal'), state.screen?.name?.split('\\').pop()].filter(Boolean).join(' · ') : ''),
+        active && h('div', { className: 'dcc-window-controls' },
+          button('save', t('保存当前窗口', 'Save window')), button('restore', t('立即恢复', 'Restore now')),
+          button('reset', t('居中重置', 'Reset and center')), button('status', t('刷新', 'Refresh'))));
+    }
+
     function Section() {
       const [prefs, setPrefs] = React.useState(readPrefs);
       const [confirmReset, setConfirmReset] = React.useState(false);
@@ -3650,7 +3741,8 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       const resetPrefs = () => {
         const next = { ...DEFAULTS };
         savePrefs(next);
-        if (typeof window !== 'undefined') window.location.reload();
+        if (windowsDesktop() && prefs.windowMemory) void windowCommand('stop', next).then(() => window.location.reload());
+        else if (typeof window !== 'undefined') window.location.reload();
       };
       const resize = (key) => (value) => {
         if (prefs.percentWidths && prefs[key] === value) return;
@@ -3659,6 +3751,9 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         savePrefs(next, true);
       };
       const update = (key) => (value) => {
+        if (windowsDesktop() && !value && (key === 'windowMemory' || (key === 'enabled' && prefs.windowMemory))) {
+          void windowCommand('stop', prefs);
+        }
         setPrefs((current) => {
           const next = { ...current, [key]: value };
           savePrefs(next);
@@ -3688,7 +3783,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       return h('div', { className: 'dcc-page' },
         h('div', { className: 'dcc-title' }, settingsLabel()),
         h('p', { className: 'dcc-intro' },
-          zh ? '在保持原版 UI 大体布局不变的情况下，进行减小圆角、紧凑化、整洁化、高效化改进，使 UI 视觉更加冷静、专业、高效。同时添加余额显示。大部分改动可在设置中单独开关。' : 'Keeps the overall layout of the stock UI while tightening its radii, spacing and tidiness for a calmer, more professional and more efficient look. Also adds an account balance display. Most changes can be switched on or off individually in Settings.'),
+          zh ? '按需调整外观、会话宽度和导航，管理余额显示、会话删除和插件更新。Windows 桌面版还可记住窗口布局。' : 'Customize appearance, conversation width, navigation, balances, session deletion and plugin updates. On Windows desktop, you can also restore your window layout.'),
         /* 无组名的操作区：总开关 + 重载前端界面 */
         h('div', { className: 'dcc-group dcc-primary' },
           h(Row, {
@@ -3703,6 +3798,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             label: zh ? '重载' : 'Reload',
             onClick: () => { window.location.reload(); },
           })),
+        windowsDesktop() && h(WindowPanel, { prefs, update, zh }),
         h('div', { className: 'dcc-group' },
           h('div', { className: 'dcc-group-title' }, zh ? '外观' : 'Appearance'),
           h(Row, {
@@ -3969,7 +4065,9 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       inject: ['slots'],
       apply(ctx) {
         ctx.effect(() => {
-          applyPrefs(readPrefs());
+          const initial = readPrefs();
+          applyPrefs(initial);
+          if (windowsDesktop() && initial.windowMemory) void windowCommand(initial.enabled ? 'sync' : 'stop', initial);
           let removeCss;
           if (typeof styles !== 'undefined' && styles !== null && typeof styles.insert === 'function') {
             removeCss = styles.insert(css);

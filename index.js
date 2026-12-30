@@ -1,3 +1,5 @@
+import { installWindowMemory } from './window-memory/host.js';
+
 // 与独立版 @local/dsh-session-delete 使用不同的路由，避免重复注册。
 const PATH = '/api/dsh-ui-plus/session-delete';
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id);
@@ -78,6 +80,7 @@ async function handleDelete(ctx, request, inFlight) {
 }
 
 export function apply(ctx) {
+  installWindowMemory(ctx);
   ctx.inject(['connection', 'workspaceRegistry', 'sessionPersistence', 'sessions', 'storageDomain'], scope => {
     const inFlight = new Set();
     // DSH 的精确 /api 路由仅向已认证的所有者开放，注册随作用域一起释放。
