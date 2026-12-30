@@ -1,6 +1,6 @@
 {
   "name": "dsh-ui-plus",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "scripts": {
     "test": "node --check client.js && node --check index.js && node --test"
   },
@@ -36,6 +36,7 @@
   },
   "files": [
     "index.js",
+    "github-update.js",
     "window-memory/*.js",
     "client.js",
     "cordis.patch.yml",

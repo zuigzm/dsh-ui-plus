@@ -32,7 +32,7 @@ function host() {
     },
     workspaceRegistry: { async deleteSession(id) { calls.push(id); return ['root', 'side', 'child']; } },
   };
-  apply({ inject: (_, start) => start(ctx) });
+  apply({ inject: (deps, start) => { if (deps.includes('workspaceRegistry')) start(ctx); } });
   assert.deepEqual(route.methods, ['POST']);
   const post = async (body, type = 'application/json') => {
     const res = await route.fetch(new Request(`http://localhost${route.path}`, {

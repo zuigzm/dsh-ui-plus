@@ -134,27 +134,72 @@ test('Git 跨索引分页精确匹配，只向 DSH 传入已核验的最新正�
   assert.equal(app.calls[0][2].spec, spec);
 });
 
-test('无索引时仅比对 GitHub 默认分支，失败与未核验版本均不自动安装', async () => {
+test('无索引也能确认 GitHub 自身升级，失败和压缩包不会进入队列', async () => {
   const requests = [];
+  const commit = '497c0a05a7b173cf4f6f025348d5b0232b3e8972';
+  const spec = `github:zuigzm/dsh-ui-plus#${commit}`;
+  const source = `github:zuigzm/dsh-ui-plus#${'b'.repeat(40)}`;
   const app = setup({
-    bundles: [pkg('git', { update: 'git', source: `github:example/demo#${'b'.repeat(40)}&path:/packages/demo` }),
+    bundles: [pkg('dsh-ui-plus', { update: 'git', source, version: '0.1.0' }), pkg('zzz'),
       pkg('private', { update: 'git', source: 'git+https://github.com/example/private.git#main' }),
       pkg('tar', { update: undefined, source: 'https://github.com/example/release/archive.tgz' })],
+    answers: [1],
     fetch: async (url, options) => {
-      requests.push([url, options.credentials]);
-      if (url.includes('private')) return { ok: false, status: 404 };
-      return { ok: true, json: async () => ({ name: 'git', version: '1.5.0' }) };
+      const body = JSON.parse(options.body);
+      requests.push([url, options.credentials, body.name]);
+      if (body.name === 'private') return Response.json({ status: 'failed', message: 'GitHub HTTP 404' }, { status: 502 });
+      return Response.json({ status: 'available', version: '0.2.0', commit, spec });
     },
   });
   await app.button.onclick();
-  assert.deepEqual(requests.sort(), [
-    ['https://api.github.com/repos/example/demo/contents/packages/demo/package.json', 'omit'],
-    ['https://api.github.com/repos/example/private/contents/package.json', 'omit'],
+  assert.deepEqual(requests, [
+    ['/api/dsh-ui-plus/github-update', 'same-origin', 'dsh-ui-plus'],
+    ['/api/dsh-ui-plus/github-update', 'same-origin', 'private'],
   ]);
-  assert.match(app.dialogs[0], /GitHub 默认分支 1.5.0/);
+  assert.match(app.dialogs[0], /dsh-ui-plus +0\.1\.0 → 0\.2\.0 · Git 497c0a05/);
   assert.match(app.dialogs[0], /private · GitHub HTTP 404/);
   assert.match(app.dialogs[0], /tar 1.0.0 · 压缩包/);
-  assert.equal(app.calls.length, 0);
+  assert.deepEqual(app.calls.map(call => call[0]), ['zzz', 'dsh-ui-plus']);
+  assert.equal(app.calls[1][2].spec, spec);
+});
+
+test('GitHub 与索引独立比对，择高去重，网络故障可用索引，安装来源变化时拒绝旧结果', async () => {
+  const sha = 'a'.repeat(40), commit = 'b'.repeat(40);
+  const spec = `github:example/demo#${commit}`;
+  const latest = { status: 'available', commit, version: '1.10.0', spec };
+  for (const [version, result, expected] of [
+    ['1.0.0', latest, '1.10.0'], ['1.9.0', latest, '1.10.0'], ['1.11.0', latest, '1.11.0'],
+    ['1.9.0', null, '1.9.0'], ['1.9.0', { status: 'changed' }, null],
+  ]) {
+    const oldCommit = version === '1.0.0' ? sha : 'c'.repeat(40);
+    const market = {
+      listIndexes: async () => ok([{ url: 'example' }]),
+      search: async () => ok({ entries: [{ name: 'demo', versions: [{ version, update: version !== '1.0.0',
+        source: { type: 'git', commit: oldCommit }, compatibility: { compatible: true }, install: { spec: `github:example/demo#${oldCommit}` } }] }] }),
+    };
+    const app = setup({ bundles: [pkg('demo', { update: 'git', source: `github:example/demo#${sha}` })],
+      market, answers: expected ? [1] : [], fetch: async () => {
+        if (!result) throw new Error('network');
+        return Response.json(result);
+      } });
+    await app.button.onclick();
+    assert.deepEqual(app.calls.map(call => call[1]), expected ? [expected] : []);
+    if (!expected) assert.match(app.dialogs[0], /安装来源或版本已变化/);
+  }
+});
+
+test('GitHub 新版必须确认，取消不安装，同版本与不兼容状态单列', async () => {
+  const commit = 'b'.repeat(40);
+  const app = setup({
+    bundles: ['available', 'current', 'incompatible', 'unstable'].map(name => pkg(name, { update: 'git', source: `github:example/${name}#${'a'.repeat(40)}` })),
+    fetch: async (_, opts) => Response.json({ status: JSON.parse(opts.body).name, version: '2.0.0', commit, spec: `github:example/available#${commit}` }),
+  });
+  await app.button.onclick();
+  assert.match(app.dialogs[0], /可批量更新 1 个/);
+  assert.match(app.dialogs[0], /GitHub 无更高版本/);
+  assert.match(app.dialogs[0], /与当前 DSH 或平台不兼容/);
+  assert.match(app.dialogs[0], /预发布或已弃用/);
+  assert.deepEqual(app.calls, []);
 });
 
 test('批量操作防重入，检查失败和安装失败不影响其余插件，自身最后更新', async () => {

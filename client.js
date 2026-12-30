@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const NAME = 'dsh-ui-plus';
     const STORAGE_KEY = `${NAME}:prefs:v1`;
     /* 发版时与 package.json 的 version 一起改：设置页底部会显示这两个值 */
-    const VERSION = '0.2.0';
+    const VERSION = '0.2.1';
     const UPDATED = '2026-12-30';
     const DEFAULTS = {
       radiusDensity: true,
@@ -2809,25 +2809,15 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       return found ? null : undefined;
     }
 
-    // 索引没有覆盖的 GitHub 来源只读取原仓库公开的清单，不把分支头当成已验证的安装目标。
-    async function githubVersion(pkg) {
-      const match = /^(?:github:|(?:git\+)?https:\/\/github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?(?:#(.*))?$/i.exec(pkg.source || '');
-      if (!match) return;
-      const [, owner, repo, ref = ''] = match;
-      const path = ref.split('&').find(part => part.startsWith('path:'))?.slice(5) || '';
-      const parts = [owner, repo, ...path.split('/').filter(Boolean)];
-      if (parts.some(part => part === '.' || part === '..')) return;
-      const folder = parts.slice(2).map(part => `${encodeURIComponent(part)}/`).join('');
-      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${folder}package.json`, {
-        headers: { Accept: 'application/vnd.github.raw+json' }, credentials: 'omit', referrerPolicy: 'no-referrer',
-        redirect: 'error', signal: AbortSignal.timeout(10000),
+    async function githubUpdate({ name, source, version }) {
+      const res = await fetch('/api/dsh-ui-plus/github-update', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, source, version }), signal: AbortSignal.timeout(35000),
       });
-      if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
-      const manifest = await res.json();
-      if (manifest.name !== pkg.name || typeof manifest.version !== 'string' || !manifest.version) {
-        throw new Error(isZh() ? 'GitHub 包名或版本不匹配' : 'GitHub package name or version mismatch');
-      }
-      return manifest.version;
+      const result = await res.json();
+      if (result?.status === 'changed') return result;
+      if (!res.ok || !result?.status) throw new Error(result?.message || (isZh() ? '无法核验 GitHub 版本' : 'GitHub check failed'));
+      return result;
     }
 
     /* 批量更新规则参考 Glasscomet/dsh-plugin-update-assistant 1.0.2 (MIT)。
@@ -2873,31 +2863,44 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         const archive = /\.(?:tgz|tar\.gz)(?:[?#]|$)/i.test(source);
         const gitSource = /^(?:git[+:@]|github:|gitlab:|bitbucket:|https?:\/\/(?:github\.com\/|.*\.git(?:#|$)))/i.test(source);
         if (pkg.update === 'git' || (gitSource && !archive)) {
-          let indexError;
-          if (market && pkg.update === 'git') {
-            try {
-              indexRequest ??= Promise.resolve(market.listIndexes()).then(unwrap);
-              const target = await gitUpdate(pkg, market, await indexRequest, ui.active, unwrap);
-              if (target) {
-                updates.push({ name, from: version, ...target, enabled: pkg.enabled });
-                return;
-              }
-              if (target === null) {
-                current.push(`${label} · ${t('Git 索引无兼容更新', 'No compatible Git update in indexes')}`);
-                return;
-              }
-            } catch (error) { indexError = error; }
-          }
+          const github = /^(?:github:|(?:git\+)?https:\/\/github\.com\/|git@github\.com:|(?:git\+)?ssh:\/\/git@github\.com\/)/i.test(source);
+          const lookupIndex = async () => {
+            if (!market || pkg.update !== 'git') return;
+            indexRequest ??= Promise.resolve(market.listIndexes()).then(unwrap);
+            return gitUpdate(pkg, market, await indexRequest, ui.active, unwrap);
+          };
+          // 索引可能滞后，即便已经匹配到安装提交，也要独立核对 GitHub。
+          const [index, direct] = await Promise.allSettled([lookupIndex(), github ? githubUpdate(pkg) : undefined]);
           if (!ui.active()) return;
-          const latest = await githubVersion(pkg);
-          if (latest) {
-            const newer = stableVersion.test(latest) && stableVersion.test(version) && compareStable(latest, version) > 0;
-            const note = newer ? t('发现更高版本，请核对后手动更新', 'Newer version, review before updating')
-              : t('需手动核对提交', 'Review commit manually');
-            manual.push(`${label} · ${t('GitHub 默认分支', 'GitHub default branch')} ${latest} · ${note}`);
+          const result = direct.value;
+          if (result?.status === 'changed') throw new Error(t('安装来源或版本已变化，请重新检查', 'Installation changed. Check again.'));
+          let target = index.value;
+          if (result?.status === 'available' && pkg.update === 'git' && stableVersion.test(result.version)
+              && /^[a-f0-9]{40}$/.test(result.commit) && result.spec?.includes(`#${result.commit}`)
+              && (!target || compareStable(result.version, target.to) > 0)) {
+            target = { to: result.version, spec: result.spec, registry: null };
           }
-          else if (indexError) throw indexError;
-          else manual.push(`${label} · ${t('Git 来源，未找到可核验的索引版本', 'Git source without a verified index version')}`);
+          if (target) {
+            updates.push({ name, from: version, ...target, enabled: pkg.enabled });
+          } else if (direct.status === 'rejected') {
+            throw direct.reason;
+          } else if (result?.status === 'current' || result?.status === 'older') {
+            current.push(`${label} · ${t('GitHub 无更高版本', 'No newer GitHub version')}`);
+          } else if (result?.status === 'incompatible' || result?.status === 'unstable') {
+            const note = result.status === 'incompatible' ? t('与当前 DSH 或平台不兼容', 'Incompatible with DSH or platform')
+              : t('预发布或已弃用', 'Prerelease or deprecated');
+            current.push(`${label} · GitHub ${result.version} · ${note}`);
+          } else if (result && result.status !== 'manual') {
+            throw new Error(t('GitHub 包名、版本或插件声明无效', 'Invalid GitHub package, version or bundle'));
+          } else if (index.status === 'rejected') {
+            throw index.reason;
+          } else if (target === null) {
+            current.push(`${label} · ${t('Git 索引无兼容更新', 'No compatible Git update in indexes')}`);
+          } else {
+            const note = result?.version ? `GitHub ${result.version} · ${t('需要固定安装提交', 'Install from a pinned commit')}`
+              : t('Git 来源，未找到可核验的索引版本', 'Git source without a verified index version');
+            manual.push(`${label} · ${note}`);
+          }
           return;
         }
         if (pkg.update !== 'registry') {
@@ -2955,7 +2958,10 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       }
       // 自身热更新可能卸载当前模块，排到最后处理。
       updates.sort((a, b) => Number(a.name === NAME) - Number(b.name === NAME) || a.name.localeCompare(b.name));
-      const plan = updates.map(item => `${item.name}    ${item.from} → ${item.to}${item.spec ? ' · Git' : ' · npm'}${disabledLabel(item)}`).join('\n');
+      const plan = updates.map(item => {
+        const source = item.spec ? `Git ${item.spec.split('#')[1].slice(0, 8)}` : 'npm';
+        return `${item.name}    ${item.from} → ${item.to} · ${source}${disabledLabel(item)}`;
+      }).join('\n');
       const confirmed = await ui.dialog(t(`更新 ${updates.length} 个插件？`, `Update ${updates.length} plugins?`),
         [summary, plan, ...report].filter(Boolean).join('\n\n'), t('确认更新', 'Update all'));
       if (!confirmed) return;
