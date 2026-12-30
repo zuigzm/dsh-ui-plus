@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<title>会话宽度回归测试</title>
+<style>
+  /* 复现宿主的两种限宽方式，队列还带有内缩进。 */
+  #pane { --dsh-chat-content-width: 1116px; --dsh-composer-card-max-width: 1148px;
+    --dsh-composer-side-clearance: 16px; --dsh-composer-dock-inset: 8px; }
+  #pane.embedded { --dsh-chat-content-width: min(100% - 32px, 880px);
+    --dsh-composer-card-max-width: min(100% - 16px, 912px); --dsh-composer-side-clearance: 8px; }
+  .chat_scroll, [data-question-key] { padding-inline: calc(var(--dsh-composer-side-clearance) + 16px); }
+  .chat_column, .question_card { max-width: var(--dsh-chat-content-width); margin: auto; }
+  .host_composerStack, .input_root { display: flex; flex-direction: column; gap: 4px; }
+  [data-slot], [data-slot-item] { display: contents; }
+  [data-testid], [data-goal-bar], [data-queue-dock] {
+    --inset: var(--dsh-composer-dock-inset); box-sizing: border-box; margin: auto;
+    width: calc(100% - 2 * var(--dsh-composer-side-clearance) - 4 * var(--inset));
+  }
+  [data-testid], .goal_bar { max-width: calc(var(--dsh-composer-card-max-width) - 4 * var(--inset)); }
+  .goal_bar { margin: auto; }
+  [data-queue-dock] { padding-inline: var(--inset); width: calc(100% - 2 * var(--dsh-composer-side-clearance) - 2 * var(--inset));
+    max-width: calc(var(--dsh-composer-card-max-width) - 2 * var(--inset)); }
+  .input_root { align-items: center; padding-inline: var(--dsh-composer-side-clearance); }
+  .input_root > * { width: 100%; max-width: var(--dsh-composer-card-max-width); }
+  [role=status] { padding: 4px 8px; }
+  [data-composer-dock] { --dsh-composer-card-max-width: initial; }
+  [id]:not(#pane) { background: #deeafa; }
+</style>
+<body>
+<output>正在检查布局</output>
+<div id="pane" data-conversation-scroll>
+  <div class="chat_scroll"><div class="chat_column" id="messages" data-chat-flow>正文</div></div>
+  <div data-conversation-region="composer">
+    <div data-question-key><section class="question_card" id="question">提问</section></div>
+    <div class="host_composerStack">
+      <div data-slot="conversation.input.dock">
+        <div data-slot-item><section data-testid="todo-panel" id="todo">任务</section></div>
+        <div data-slot-item><div data-goal-bar><div id="goal" class="goal_bar">目标</div></div></div>
+        <div data-slot-item><div data-queue-dock><div id="queue">消息队列</div></div></div>
+      </div>
+      <div class="input_root">
+        <div role="status" id="notice">提示</div>
+        <div data-composer-card id="card">输入框</div>
+        <div data-composer-dock id="stats">统计栏</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+  // 模拟宿主加载入口，隔离本地偏好和远程服务。
+  Object.defineProperty(window, 'localStorage', { value: { getItem: () => null, setItem() {} } });
+  window.__ModuleLoader__ = { load({ factory }) {
+    const plugin = factory(() => ({}));
+    plugin.apply({ effect(fn) { window.dispose = fn(); }, inject() {}, slots: { inject() {} } });
+  } };
+</script>
+<script src="../client.js"></script>
+<script>
+  const root = document.documentElement;
+  const pane = document.querySelector('#pane');
+  const bounds = id => document.getElementById(id).getBoundingClientRect();
+  const failures = [];
+  let count = 0;
+  Object.assign(root.dataset, { dccEnabled: 'on', dccStats: 'on' });
+  for (const embedded of [false, true]) {
+    pane.classList.toggle('embedded', embedded);
+    for (const width of [360, 720, 1417, 1920]) {
+      pane.style.width = `${width}px`;
+      for (const [message, input, linked] of [[0, 0, false], [0, 0, true], [98, 98, true], [60, 100, false], [90, 75, false]]) {
+        root.dataset.dccPercentWidths = input ? 'on' : 'off';
+        root.dataset.dccComposerWidth = linked ? 'on' : 'off';
+        root.style.setProperty('--dcc-message-width', `${message}%`);
+        root.style.setProperty('--dcc-input-scale', String(input / 100));
+        const card = bounds('card');
+        const rows = ['todo', 'queue', 'goal', 'notice', 'stats'];
+        if (linked) rows.push('messages');
+        if (input) rows.push('question');
+        for (const id of rows) {
+          const row = bounds(id);
+          if (Math.abs(row.left - card.left) > 0.05 || Math.abs(row.right - card.right) > 0.05) {
+            failures.push({ id, embedded, width, message, input });
+          }
+        }
+        count++;
+      }
+    }
+  }
+  window.dispose();
+  document.querySelector('output').textContent = failures.length ? JSON.stringify(failures) : `${count} 组布局检查通过`;
+  if (failures.length) throw Error('Layout mismatch');
+</script>

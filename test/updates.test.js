@@ -12,9 +12,10 @@ const applied = ok({ step: 'install', result: { application: 'applied' } });
 const blocked = ok({ step: 'install', result: { application: 'failed', pendingBuilds: ['dep', 'dep'] } });
 
 // 只挂载更新服务，模拟工具栏和原生 dialog 的按钮。所有管理器接口均为测试替身。
-function setup({ bundles = [pkg('a')], versions = () => listed(stable), update = () => applied, answers = [] } = {}) {
+function setup({ bundles = [pkg('a')], versions = () => listed(stable), update = () => applied, answers = [], market, fetch, inspect } = {}) {
   const dialogs = [], calls = [], checked = [];
   const pluginManager = {
+    inspect,
     listBundles: async () => ok(bundles),
     listVersions: async name => { checked.push(name); return versions(name); },
     updateBundle: async (...args) => { calls.push(args); return update(...args); },
@@ -38,26 +39,122 @@ function setup({ bundles = [pkg('a')], versions = () => listed(stable), update =
     body: element(), createElement: element, querySelector: () => toolbar };
   let dispose;
   const ctx = { effect() {}, slots: { inject() {} }, inject(deps, fn) {
+    if (market && deps.includes('remote:pluginMarket')) fn({ remote: { pluginMarket: market }, effect(start) { start(); } });
     if (deps.includes('remote:pluginManager')) fn({ remote: { pluginManager }, effect(start) { dispose = start(); } });
   } };
   const window = { __ModuleLoader__: { load({ factory }) { factory(() => ({})).apply(ctx); } } };
-  runInNewContext(source, { window, document, MutationObserver: class { observe() {} disconnect() {} } });
+  runInNewContext(source, { window, document, fetch, AbortSignal, MutationObserver: class { observe() {} disconnect() {} } });
   return { dialogs, calls, checked, button: toolbar.button, dispose };
 }
 
-test('过滤不可管理来源及非稳定版本，确认前不执行安装', async () => {
+test('更新确认清单排除内置包，保留单独安装的只读插件', async () => {
   const app = setup({
     bundles: [pkg('a'), pkg('git', { update: 'git' }), pkg('local', { update: 'link' }),
-      pkg('builtin', { removable: false }), pkg('system', { availability: 'installation' }), pkg('missing', { installed: false })],
+      pkg('protected', { availability: 'profile', removable: false }), pkg('system', { availability: 'installation' }), pkg('missing', { installed: false })],
     versions: () => listed({ ...stable, version: '2.0.0', incompatible: {} }, { ...stable, version: '1.9.0', deprecated: '' },
       { ...stable, version: '1.8.0', bundle: false }, { ...stable, version: '1.7.0-beta', prerelease: true }, stable),
   });
   assert.equal(app.checked.length, 0);
   await app.button.onclick();
   assert.deepEqual(app.checked, ['a']);
+  assert.match(app.dialogs[0], /共检查 4 个插件，可批量更新 1 个/);
+  for (const name of ['git', 'local', 'protected']) assert.ok(app.dialogs[0].includes(`${name} 1.0.0`));
+  assert.doesNotMatch(app.dialogs[0], /missing|system|内置插件/);
   assert.match(app.dialogs[0], /1\.0\.0 → 1\.2\.0/);
   assert.equal(app.calls.length, 0);
   assert.equal(app.button.disabled, false);
+});
+
+test('仅有内置插件时不检查版本、不展示内置分组、不发起安装', async () => {
+  const app = setup({ bundles: [
+    pkg('shipped', { availability: 'installation', installed: false }),
+    pkg('builtin', { availability: 'installation', version: undefined, error: { code: 'invalid' } }),
+    pkg('optional-bundle', { optional: true, official: true }),
+  ] });
+  await app.button.onclick();
+  assert.equal(app.checked.length, 0);
+  assert.equal(app.calls.length, 0);
+  assert.match(app.dialogs[0], /没有单独安装的插件\n共检查 0 个插件/);
+  assert.doesNotMatch(app.dialogs[0], /内置插件|shipped|builtin|optional-bundle|检查失败/);
+});
+
+test('单独安装的已停用、官方和本地插件仍列出状态', async () => {
+  const files = [];
+  const app = setup({
+    bundles: [pkg('disabled', { enabled: false }), pkg('official', { official: true, installTarget: { spec: 'official@2.0.0', version: '2.0.0' } }),
+      pkg('shipped', { availability: 'installation', installed: false }), pkg('catalog', { installed: false, availability: 'missing' }),
+      pkg('link', { update: undefined, source: 'link:C:/local' }), pkg('archive', { update: undefined, source: 'file:/demo.tgz' }),
+      pkg('broken', { availability: 'missing', version: undefined }), pkg('incompatible')],
+    versions: name => name === 'disabled' ? listed() : listed({ ...stable, incompatible: {} }),
+    inspect: async source => {
+      files.push(source);
+      return ok({ status: 'refused', problem: source.startsWith('link:') ? 'already-installed' : 'not-a-package', reason: 'archive missing' });
+    },
+  });
+  await app.button.onclick();
+  assert.deepEqual(app.checked.sort(), ['disabled', 'incompatible']);
+  assert.deepEqual(files.sort(), ['file:/demo.tgz', 'link:C:/local']);
+  const [report] = app.dialogs;
+  assert.match(report, /共检查 6 个插件，可批量更新 0 个/);
+  assert.match(report, /disabled 1.0.0（已停用） · 已是最新/);
+  assert.match(report, /official 1.0.0 .*2.0.0/);
+  assert.doesNotMatch(report, /shipped|内置插件/);
+  assert.match(report, /link 1.0.0 · 本地目录/);
+  assert.match(report, /archive · archive missing/);
+  assert.match(report, /broken · 安装文件或版本信息缺失/);
+  assert.match(report, /incompatible 1.0.0 · 无兼容正式版/);
+  assert.doesNotMatch(report, /catalog/);
+  assert.equal(app.calls.length, 0);
+});
+
+test('Git 跨索引分页精确匹配，只向 DSH 传入已核验的最新正式版提交', async () => {
+  const commit = 'a'.repeat(40);
+  const spec = `git+https://github.com/example/demo.git#${commit}&path:/plugin`;
+  const git = { version: '1.10.0', update: true, source: { type: 'git', commit }, install: { spec }, compatibility: { compatible: true } };
+  let listings = 0;
+  const queries = [];
+  const market = {
+    async listIndexes() { listings++; return ok([{ url: 'first' }, { url: 'second' }]); },
+    async search(url, query) {
+      queries.push(query);
+      if (!query.offset) return ok({ entries: [{ name: 'demo-other', versions: [git] }], fetchedAt: 5, nextOffset: 1 });
+      const versions = [{ ...git, version: '2.0.0', compatibility: { compatible: false } },
+        { ...git, version: '1.12.0-beta.1' }, { ...git, version: '1.11.0', update: false }];
+      if (query.text === 'demo') versions.push(url === 'first' ? { ...git, version: '1.9.0' } : git);
+      return ok({ entries: [{ name: query.text, versions }], fetchedAt: 5, nextOffset: null });
+    },
+  };
+  const app = setup({ bundles: [pkg('demo', { update: 'git' }), pkg('other', { update: 'git' })], market, answers: [1] });
+  await app.button.onclick();
+  assert.equal(listings, 1);
+  assert.equal(queries.filter(q => q.fetchedAt === 5).length, 4);
+  assert.match(app.dialogs[0], /other 1.0.0 · Git 索引无兼容更新/);
+  assert.equal(app.calls.length, 1);
+  assert.deepEqual(app.calls[0].slice(0, 2), ['demo', '1.10.0']);
+  assert.equal(app.calls[0][2].spec, spec);
+});
+
+test('无索引时仅比对 GitHub 默认分支，失败与未核验版本均不自动安装', async () => {
+  const requests = [];
+  const app = setup({
+    bundles: [pkg('git', { update: 'git', source: `github:example/demo#${'b'.repeat(40)}&path:/packages/demo` }),
+      pkg('private', { update: 'git', source: 'git+https://github.com/example/private.git#main' }),
+      pkg('tar', { update: undefined, source: 'https://github.com/example/release/archive.tgz' })],
+    fetch: async (url, options) => {
+      requests.push([url, options.credentials]);
+      if (url.includes('private')) return { ok: false, status: 404 };
+      return { ok: true, json: async () => ({ name: 'git', version: '1.5.0' }) };
+    },
+  });
+  await app.button.onclick();
+  assert.deepEqual(requests.sort(), [
+    ['https://api.github.com/repos/example/demo/contents/packages/demo/package.json', 'omit'],
+    ['https://api.github.com/repos/example/private/contents/package.json', 'omit'],
+  ]);
+  assert.match(app.dialogs[0], /GitHub 默认分支 1.5.0/);
+  assert.match(app.dialogs[0], /private · GitHub HTTP 404/);
+  assert.match(app.dialogs[0], /tar 1.0.0 · 压缩包/);
+  assert.equal(app.calls.length, 0);
 });
 
 test('批量操作防重入，检查失败和安装失败不影响其余插件，自身最后更新', async () => {

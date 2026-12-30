@@ -21,6 +21,7 @@ window.__ModuleLoader__.load({
       disableMenuBlur: true,
       sessionDot: false,
       hideRowButtons: true,
+      sessionDelete: true,
       headerFade: true,
       compactHeader: true,
       compactAlwaysShow: false,
@@ -44,6 +45,7 @@ window.__ModuleLoader__.load({
       const lang = (document.documentElement.getAttribute('lang') || navigator.language || '').toLowerCase();
       return lang.startsWith('zh');
     };
+    const settingsLabel = () => isZh() ? 'UI增强' : 'UI Enhancements';
 
     const clampWidth = (value) => Number.isFinite(value)
       ? Math.max(60, Math.min(100, Math.round(value))) : 80;
@@ -72,6 +74,7 @@ window.__ModuleLoader__.load({
     function clearWidths() {
       const { style } = document.documentElement;
       style.removeProperty('--dcc-message-width');
+      style.removeProperty('--dcc-message-scale');
       style.removeProperty('--dcc-input-scale');
     }
 
@@ -80,6 +83,7 @@ window.__ModuleLoader__.load({
       root.dataset.dccPercentWidths = prefs.percentWidths ? 'on' : 'off';
       if (!prefs.percentWidths) return clearWidths();
       root.style.setProperty('--dcc-message-width', `${prefs.messageWidth}%`);
+      root.style.setProperty('--dcc-message-scale', String(prefs.messageWidth / 100));
       const inputWidth = prefs.matchComposerWidth ? prefs.messageWidth : prefs.composerWidth;
       root.style.setProperty('--dcc-input-scale', String(inputWidth / 100));
     }
@@ -105,6 +109,7 @@ window.__ModuleLoader__.load({
       root.dataset.dccTransition = prefs.uiTransition ? 'on' : 'off';
       root.dataset.dccMenuBlur = prefs.disableMenuBlur ? 'on' : 'off';
       root.dataset.dccRowButtons = prefs.hideRowButtons ? 'on' : 'off';
+      root.dataset.dccSessionDelete = prefs.sessionDelete ? 'on' : 'off';
       root.dataset.dccHeaderFade = prefs.headerFade ? 'on' : 'off';
       root.dataset.dccCompactHeader = prefs.compactHeader ? 'on' : 'off';
       root.dataset.dccAlwaysShow = prefs.compactAlwaysShow ? 'on' : 'off';
@@ -312,7 +317,7 @@ html:not([data-dcc-updates="on"]) [data-dcc-update-all] { display: none !importa
 [data-dcc-update-all][aria-busy="true"] { opacity: .65; }
 .dcc-update-dialog {
   padding: 0;
-  width: min(480px, calc(100vw - 32px));
+  width: min(560px, calc(100vw - 32px));
   max-height: 85vh;
   background: var(--dsw-alias-bg-layer-1, Canvas);
   color: var(--dsw-alias-label-primary, CanvasText);
@@ -324,6 +329,17 @@ html:not([data-dcc-updates="on"]) [data-dcc-update-all] { display: none !importa
 .dcc-update-dialog .dcc-modal-body { overflow-wrap: anywhere; max-height: 52vh; overflow: auto; user-select: text !important; }
 .dcc-update-dialog .dcc-modal-actions { flex-wrap: wrap; }
 .dcc-update-dialog .dcc-modal-btn { min-height: 30px; height: auto; }
+/* 仅在本插件已提供删除入口的同一个菜单中隐藏旧版，避免两个相同操作。 */
+html[data-dcc-session-delete="on"] [data-slot="sidebar.workspaces.session.menu.item"]:has([data-dcc-delete-session])
+  > [data-plugin="@local/dsh-session-delete"] { display: none !important; }
+.dcc-delete-fallback {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 10px;
+  font: inherit; color: var(--dsw-alias-state-error-primary, #f72b2b); border: 0; background: transparent;
+}
+.dcc-delete-fallback:is(:hover, :focus-visible) { background: var(--dsw-alias-interactive-bg-hover); }
+.dcc-delete-dialog { width: min(440px, calc(100vw - 32px)); }
+.dcc-delete-dialog .dcc-delete-confirm { color: white; background: #c52a29; border-color: transparent; }
+.dcc-delete-dialog .dcc-delete-confirm:hover { background: #ac1f1f; }
 /* 破坏性操作：常态无底色、文字红；悬停补一层淡红 */
 .dcc-modal-primary {
   border-color: transparent;
@@ -1335,18 +1351,51 @@ html[data-dcc-notices="on"] [data-slot="conversation.input.dock"] > [data-plugin
 html[data-dcc-percent-widths="on"] [data-conversation-scroll] [data-chat-flow][class*="_column"] {
   max-width: var(--dcc-message-width);
 }
-/* 提示栏在输入框的外层，先扣除消息列的两侧留白再缩放。 */
-html[data-dcc-percent-widths="on"] [data-slot="conversation.input.dock"] :is([data-goal-bar], [data-plugin="dsh-plugin-wsl-env"] > [role="status"]) {
-  max-width: calc((100% - 2 * var(--dsh-composer-side-clearance, 16px) - 32px) * var(--dcc-input-scale)) !important;
+/* 回到底部和轮次导航位于正文的内边距外，按实际正文宽度计算可用边距。 */
+html[data-dcc-percent-widths="on"] [data-conversation-scroll] :is(
+  [class*="_toBottomSlot"], [class*="_slot"]:has(> nav):has(+ [data-chat-aside])
+) {
+  --dsh-chat-content-width: calc((100% - 2 * var(--dsh-composer-side-clearance, 16px) - 32px) * var(--dcc-message-scale));
 }
-html[data-dcc-percent-widths="on"] [data-goal-bar] > [class*="_bar"] { max-width: 100%; }
-/* 输入框和统计栏共用相同的百分比基准。欢迎页沿用宿主布局。 */
-html:is([data-dcc-composer-width="on"], [data-dcc-percent-widths="on"]) [data-conversation-region="composer"] :not([class*="_hero"]):has(> [data-composer-card]) {
+
+/* 让输入卡片和上方各面板共用同一层留白。百分比只在这一层内计算一次，
+   保留宿主在分屏中使用的 min() 宽度，避开新会话欢迎页。 */
+html[data-dcc-enabled="on"] [data-conversation-region="composer"] [class*="_composerStack"]:not([class*="_composerHero"]) {
+  padding-inline: var(--dsh-composer-side-clearance, 16px);
+  --dcc-composer-limit: var(--dsh-composer-card-max-width, 100%);
+}
+html:is([data-dcc-composer-width="on"], [data-dcc-percent-widths="on"])
+  [data-conversation-region="composer"] [class*="_composerStack"]:not([class*="_composerHero"]) {
   padding-inline: calc(var(--dsh-composer-side-clearance, 16px) + 16px);
-  --dsh-composer-card-max-width: var(--dsh-chat-content-width, 100%);
+  --dcc-composer-limit: var(--dsh-chat-content-width, 100%);
 }
-html[data-dcc-percent-widths="on"] [data-conversation-region="composer"] :not([class*="_hero"]):has(> [data-composer-card]) {
-  --dsh-composer-card-max-width: calc(100% * var(--dcc-input-scale));
+html[data-dcc-percent-widths="on"] [data-conversation-region="composer"] [class*="_composerStack"]:not([class*="_composerHero"]) {
+  --dcc-composer-limit: calc(100% * var(--dcc-input-scale));
+}
+html[data-dcc-enabled="on"] [data-conversation-region="composer"]
+  [class*="_composerStack"]:not([class*="_composerHero"]) :has(> [data-composer-card]) {
+  padding-inline: 0;
+  --dsh-composer-card-max-width: var(--dcc-composer-limit);
+}
+html[data-dcc-enabled="on"] [data-conversation-region="composer"] [role="status"]:has(~ [data-composer-card]) {
+  box-sizing: border-box;
+}
+/* 任务、队列和 WSL 在外层限宽，目标、工作树和时间线还会在内层限宽。
+   只重设这些面板的宿主变量，避免队列左右再各缩进一次。 */
+html[data-dcc-enabled="on"] [data-conversation-region="composer"]
+  [class*="_composerStack"]:not([class*="_composerHero"]) [data-slot="conversation.input.dock"]
+  :is([data-testid="todo-panel"], [data-queue-dock], [data-goal-bar], [data-forge-creation],
+      [data-forge-missing], .timeline-dock, [data-plugin="dsh-plugin-wsl-env"] > [role="status"]) {
+  --dsh-composer-side-clearance: 0px;
+  --dsh-composer-dock-inset: 0px;
+  --dsh-composer-card-max-width: 100%;
+  max-width: var(--dcc-composer-limit) !important;
+}
+/* 审批、提问等交互卡片会临时替代输入框，宿主已经为它们设置了相同的两侧留白。 */
+html[data-dcc-percent-widths="on"] [data-conversation-region="composer"]
+  :is([data-approval-key], [data-question-key], [data-plan-review-key], [data-cua-first-use]) > [class*="_card"] {
+  box-sizing: border-box;
+  max-width: calc(100% * var(--dcc-input-scale));
 }
 
 /* DSH 0.4 在 dock 上重置了两项宽度变量。提前在卡片和 dock 的共同父级
@@ -2566,9 +2615,215 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       };
     }
 
+    function DeleteSessionIcon() {
+      return h('svg', { viewBox: '0 0 1024 1024', width: 16, height: 16, 'aria-hidden': true, focusable: false },
+        h('path', {
+          fill: '#F72B2B',
+          d: 'M99.584 234.666667H42.666667a42.666667 42.666667 0 1 1 0-85.333334h938.666666a42.666667 42.666667 0 0 1 0 85.333334H184.917333v625.749333A71.125333 71.125333 0 0 0 256 931.584h512a71.125333 71.125333 0 0 0 71.125333-71.125333V362.666667a42.666667 42.666667 0 0 1 85.333334 0v497.749333A156.458667 156.458667 0 0 1 768 1016.917333H256a156.458667 156.458667 0 0 1-156.458667-156.458666z m298.666667-142.208a42.666667 42.666667 0 1 1 0-85.333334h227.541333a42.666667 42.666667 0 0 1 0 85.333334z m-42.666667 298.666666a42.666667 42.666667 0 0 1 85.333333 0v341.333334a42.666667 42.666667 0 0 1-85.333333 0z m227.541333 0a42.666667 42.666667 0 1 1 85.333334 0v341.333334a42.666667 42.666667 0 1 1-85.333334 0z',
+        }));
+    }
+
+    function installSessionDelete(ctx) {
+      let MenuItemButton;
+      try { MenuItemButton = require('@deepseek-ai/dsh-client-ui-primitives/client')?.MenuItemButton; } catch { /* 使用标准菜单按钮 */ }
+      const t = (zh, en) => isZh() ? zh : en;
+      const enabled = () => document.documentElement.dataset.dccSessionDelete === 'on';
+      let dialog = null;
+      let disposed = false;
+
+      function blocked(ids) {
+        const rows = ctx.sessions.list.getSnapshot().byId;
+        if (ids.some(id => rows[id]?.retainedBy?.mainView > 0)) return 'current';
+        if (ids.some(id => rows[id]?.running)) return 'active';
+      }
+
+      async function request(sessionId, confirmedIds) {
+        const response = await fetch('/api/dsh-ui-plus/session-delete', {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sessionId, action: confirmedIds ? 'delete' : 'preview', confirmedIds }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || result?.ok !== true) {
+          return { error: result?.error || (response.status === 404 ? 'unsupported' : 'failed') };
+        }
+        return result;
+      }
+
+      function openDelete(sessionId, title) {
+        if (disposed || !enabled() || dialog) return;
+        const modal = document.createElement('dialog');
+        dialog = modal;
+        modal.className = 'dcc-update-dialog dcc-delete-dialog';
+        modal.setAttribute('aria-label', t('删除会话', 'Delete session'));
+        modal.setAttribute('aria-describedby', 'dcc-delete-message');
+        modal.innerHTML = '<div class="dcc-modal-content"><div class="dcc-modal-title"></div><div class="dcc-modal-body" id="dcc-delete-message" aria-live="polite"></div></div><div class="dcc-modal-actions"><button type="button" class="dcc-modal-btn" autofocus></button><button type="button" class="dcc-modal-btn dcc-delete-confirm" hidden></button></div>';
+        const message = modal.querySelector('.dcc-modal-body');
+        const [cancel, confirm] = modal.querySelectorAll('button');
+        modal.querySelector('.dcc-modal-title').textContent = t('删除会话', 'Delete session');
+        cancel.textContent = t('取消', 'Cancel');
+        confirm.textContent = t('永久删除', 'Delete permanently');
+        message.textContent = t('正在检查会话…', 'Checking session…');
+        const close = () => {
+          modal.close();
+          modal.remove();
+          if (dialog === modal) dialog = null;
+        };
+        cancel.onclick = close;
+        modal.oncancel = event => { event.preventDefault(); if (!cancel.disabled) close(); };
+        modal.onclick = event => {
+          if (event.target !== modal || cancel.disabled) return;
+          const rect = modal.getBoundingClientRect();
+          if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close();
+        };
+        document.body.append(modal);
+        modal.showModal();
+        const finish = text => {
+          if (dialog !== modal) return;
+          message.textContent = text;
+          confirm.hidden = true;
+          cancel.disabled = false;
+          cancel.textContent = t('关闭', 'Close');
+          cancel.focus();
+        };
+        const fail = code => finish(new Map([
+          ['current', t('请先切换到其他会话，再删除当前打开的会话。', 'Switch away from the open session before deleting it.')],
+          ['active', t('会话或关联会话正在使用中，请先停止任务再试。', 'A session is in use. Stop running tasks first.')],
+          ['missing', t('找不到该会话，请刷新会话列表。', 'Session not found. Refresh the session list.')],
+          ['changed', t('关联会话已变化，请重新打开删除菜单核对。', 'Related sessions changed. Review the deletion again.')],
+          ['unsupported', t('当前 DSH 或存储后端不支持永久删除。', 'The current DSH host or storage backend does not support permanent deletion.')],
+          ['subagent', t('子代理会话只能随父会话一起删除。', 'Subagent sessions can only be deleted with their parent.')],
+          ['partial', t('删除未完全成功，请刷新会话列表并检查 DSH 日志。', 'Deletion was incomplete. Refresh the list and check the DSH log.')],
+          ['network', t('无法确认操作结果，请检查连接并刷新会话列表。', 'Could not verify the result. Check the connection and refresh the list.')],
+        ]).get(code) || t('操作失败，请检查 DSH 日志。', 'Operation failed. Check the DSH log.'));
+
+        async function preview() {
+          const initial = blocked([sessionId]);
+          if (initial) return fail(initial);
+          const { ids, error } = await request(sessionId);
+          if (dialog !== modal) return;
+          if (error || !Array.isArray(ids) || !ids.includes(sessionId)) return fail(error);
+          const warning = blocked(ids);
+          if (warning) return fail(warning);
+          const related = ids.length - 1;
+          const extra = related ? t(`及其 ${related} 个关联会话（子代理或侧边会话）`, ` and ${related} related subagent or side sessions`) : '';
+          message.textContent = t(`将永久删除“${title}”${extra}的本地历史记录与投影缓存。此操作无法撤销。`,
+            `Permanently delete local history and projection cache for “${title}”${extra}? This cannot be undone.`);
+          confirm.hidden = false;
+          confirm.onclick = async () => {
+            if (dialog !== modal || confirm.disabled || confirm.hidden || !enabled()) return;
+            const problem = blocked(ids);
+            if (problem) return fail(problem);
+            confirm.disabled = cancel.disabled = true;
+            message.textContent = t('正在删除…', 'Deleting…');
+            try {
+              const result = await request(sessionId, ids);
+              if (dialog !== modal) return;
+              if (result.error) return fail(result.error);
+              let text = t(`已删除“${title}”。`, `Deleted “${title}”.`);
+              if (result.cacheWarning) text += t('投影缓存清理失败。', ' Projection cache cleanup failed.');
+              try { await ctx.sessions.refresh(); } catch { text += t('请手动刷新会话列表。', ' Refresh the session list manually.'); }
+              finish(text);
+            } catch { fail('network'); }
+          };
+        }
+        preview().catch(() => fail('network'));
+      }
+
+      function DeleteRow(props) {
+        const id = props.sessionId ?? props.id;
+        const menu = props.useMenuOpenState?.() ?? props.hookContext;
+        const allowed = props.useSessionAccess?.(id, 'workspace/archiveSession') ?? true;
+        if (!enabled() || !allowed || !id) return null;
+        const onSelect = () => {
+          menu?.[1]?.(false);
+          const title = props.displayTitle?.trim() || props.title?.trim() || id;
+          queueMicrotask(() => openDelete(id, title));
+        };
+        const label = t('删除会话', 'Delete session');
+        const icon = h(DeleteSessionIcon);
+        const attrs = { 'data-dcc-delete-session': '' };
+        if (MenuItemButton) return h(MenuItemButton, { ...attrs, onSelect, danger: true, icon }, label);
+        return h('button', { ...attrs, type: 'button', role: 'menuitem', className: 'dcc-delete-fallback', onClick: onSelect }, icon, label);
+      }
+      ctx.slots.inject('sidebar.workspaces.session.menu.item', () => ctx.slots.register({
+        name: 'sidebar.workspaces.session.menu.item', id: `${NAME}.delete-session`, order: 50,
+      }, DeleteRow));
+      ctx.effect(() => () => {
+        disposed = true;
+        dialog?.close();
+        dialog?.remove();
+        dialog = null;
+      }, `${NAME}: session deletion dialog`);
+    }
+
+    const stableVersion = /^\d+\.\d+\.\d+(?:\+[\w.-]+)?$/;
+    const compareStable = (a, b) => a.split('+')[0].localeCompare(b.split('+')[0], 'en', { numeric: true });
+
+    // 已固定提交的 Git 插件由「发现」索引提供可安装版本。索引服务是可选的。
+    async function gitUpdate(pkg, market, indexes, active, unwrap) {
+      const matches = [];
+      let found = false;
+      let failure;
+      for (const { url } of indexes) {
+        try {
+          let offset = 0;
+          let fetchedAt;
+          while (active()) {
+            const page = unwrap(await market.search(url, {
+              text: pkg.name, sort: { kind: 'relevance' }, offset, limit: 100,
+              ...(fetchedAt === undefined ? {} : { fetchedAt }),
+            }));
+            if (fetchedAt !== undefined && page.fetchedAt !== fetchedAt) throw new Error(isZh() ? '索引已变化，请重试' : 'Index changed, try again');
+            fetchedAt = page.fetchedAt;
+            // 搜索结果是模糊匹配，不能使用同名以外的条目。
+            const entry = page.entries.find(item => item.name === pkg.name);
+            if (entry) {
+              const versions = entry.versions.filter(v => v.source?.type === 'git');
+              found ||= versions.some(v => v.update === true || (v.source.commit && pkg.source?.includes(v.source.commit)));
+              // update 由 DSH 验证同仓库、同子目录及更高版本。兼容性需单独检查。
+              const target = versions.find(v => v.update === true && v.compatibility?.compatible === true
+                && stableVersion.test(v.version)
+                && /^[a-f0-9]{40}$/.test(v.source.commit) && v.install?.spec?.includes(`#${v.source.commit}`));
+              if (target) matches.push(target);
+              break;
+            }
+            if (!Number.isInteger(page.nextOffset) || page.nextOffset <= offset) break;
+            offset = page.nextOffset;
+          }
+        } catch (error) {
+          failure = error;
+        }
+      }
+      const target = matches.sort((a, b) => compareStable(b.version, a.version))[0];
+      if (target) return { to: target.version, spec: target.install.spec, registry: target.install.registry ?? null };
+      if (failure) throw failure;
+      return found ? null : undefined;
+    }
+
+    // 索引没有覆盖的 GitHub 来源只读取原仓库公开的清单，不把分支头当成已验证的安装目标。
+    async function githubVersion(pkg) {
+      const match = /^(?:github:|(?:git\+)?https:\/\/github\.com\/|git@github\.com:)([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?(?:#(.*))?$/i.exec(pkg.source || '');
+      if (!match) return;
+      const [, owner, repo, ref = ''] = match;
+      const path = ref.split('&').find(part => part.startsWith('path:'))?.slice(5) || '';
+      const parts = [owner, repo, ...path.split('/').filter(Boolean)];
+      if (parts.some(part => part === '.' || part === '..')) return;
+      const folder = parts.slice(2).map(part => `${encodeURIComponent(part)}/`).join('');
+      const res = await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/${folder}package.json`, {
+        headers: { Accept: 'application/vnd.github.raw+json' }, credentials: 'omit', referrerPolicy: 'no-referrer',
+        redirect: 'error', signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+      const manifest = await res.json();
+      if (manifest.name !== pkg.name || typeof manifest.version !== 'string' || !manifest.version) {
+        throw new Error(isZh() ? 'GitHub 包名或版本不匹配' : 'GitHub package name or version mismatch');
+      }
+      return manifest.version;
+    }
+
     /* 批量更新规则参考 Glasscomet/dsh-plugin-update-assistant 1.0.2 (MIT)。
        检查仅由工具栏点击触发。安装、兼容性校验和回滚都交给宿主。 */
-    async function updatePlugins(manager, ui) {
+    async function updatePlugins(manager, ui, market) {
       const t = (zh, en) => isZh() ? zh : en;
       const reason = (error) => String(error?.diagnostic || error?.message || error?.code || error ||
         t('未知错误', 'Unknown error')).replace(/\s+/g, ' ').slice(0, 260);
@@ -2579,27 +2834,97 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       ui.progress(t('检查中…', 'Checking…'));
       const bundles = unwrap(await manager.listBundles({}));
       if (!Array.isArray(bundles)) throw new Error(t('无法读取插件列表', 'Invalid plugin list'));
-      const candidates = bundles.filter(pkg => pkg?.installed === true && pkg.update === 'registry'
-        && pkg.removable === true && pkg.availability !== 'installation'
-        && typeof pkg.name === 'string' && pkg.name && typeof pkg.version === 'string' && pkg.version);
+      // 内置包随 DSH 升级。单独安装的官方插件仍需核对配套版本。
+      const candidates = bundles.filter(pkg => pkg?.installed === true && pkg.availability !== 'installation' && !pkg.optional);
       const updates = [];
       const issues = [];
+      const current = [];
+      const manual = [];
+      let indexRequest;
+      const disabledLabel = pkg => pkg.enabled === false ? t('（已停用）', ' (disabled)') : '';
+      const describe = pkg => `${pkg.name || t('未知插件', 'Unknown plugin')} ${pkg.version || '—'}${disabledLabel(pkg)}`;
+      async function check(pkg) {
+        const { name, version, source = '', installTarget } = pkg;
+        const label = describe(pkg);
+        if (pkg.availability === 'missing' || !name || !version) {
+          throw new Error(t('安装文件或版本信息缺失', 'Missing installation or version information'));
+        }
+        if (pkg.error && !pkg.update) throw new Error(reason(pkg.error));
+        if (pkg.official || installTarget) {
+          if (!installTarget?.version) manual.push(`${label} · ${t('请在官方插件页核对', 'Check the official plugin page')}`);
+          else if (version !== installTarget.version || (source.startsWith('link:') || installTarget.spec?.startsWith('link:')) && source !== installTarget.spec) {
+            manual.push(`${label} · ${t('在插件详情页切换到 DSH 配套版本', 'Use the DSH version on the plugin page')} ${installTarget.version}`);
+          } else current.push(`${label} · ${t('与 DSH 匹配', 'Matches DSH')}`);
+          return;
+        }
+        if (pkg.readOnlyReason || pkg.removable === false) {
+          manual.push(`${label} · ${t('由宿主管理，无法单独更新', 'Managed by the host')}`);
+          return;
+        }
+        const archive = /\.(?:tgz|tar\.gz)(?:[?#]|$)/i.test(source);
+        const gitSource = /^(?:git[+:@]|github:|gitlab:|bitbucket:|https?:\/\/(?:github\.com\/|.*\.git(?:#|$)))/i.test(source);
+        if (pkg.update === 'git' || (gitSource && !archive)) {
+          let indexError;
+          if (market && pkg.update === 'git') {
+            try {
+              indexRequest ??= Promise.resolve(market.listIndexes()).then(unwrap);
+              const target = await gitUpdate(pkg, market, await indexRequest, ui.active, unwrap);
+              if (target) {
+                updates.push({ name, from: version, ...target, enabled: pkg.enabled });
+                return;
+              }
+              if (target === null) {
+                current.push(`${label} · ${t('Git 索引无兼容更新', 'No compatible Git update in indexes')}`);
+                return;
+              }
+            } catch (error) { indexError = error; }
+          }
+          if (!ui.active()) return;
+          const latest = await githubVersion(pkg);
+          if (latest) {
+            const newer = stableVersion.test(latest) && stableVersion.test(version) && compareStable(latest, version) > 0;
+            const note = newer ? t('发现更高版本，请核对后手动更新', 'Newer version, review before updating')
+              : t('需手动核对提交', 'Review commit manually');
+            manual.push(`${label} · ${t('GitHub 默认分支', 'GitHub default branch')} ${latest} · ${note}`);
+          }
+          else if (indexError) throw indexError;
+          else manual.push(`${label} · ${t('Git 来源，未找到可核验的索引版本', 'Git source without a verified index version')}`);
+          return;
+        }
+        if (pkg.update !== 'registry') {
+          const local = /^(?:file:|link:|\/|[a-z]:[\\/])/i.test(source);
+          if (local && typeof manager.inspect === 'function') {
+            const inspection = unwrap(await manager.inspect(source, {}));
+            // DSH 对指向已装包的本地目录返回 already-installed，文件不存在则单列为异常。
+            if (inspection?.status === 'refused' && inspection.problem !== 'already-installed') {
+              throw new Error(inspection.reason || inspection.problem);
+            }
+          }
+          const kind = archive ? t('压缩包', 'Archive')
+            : local || pkg.update === 'link' ? t('本地目录', 'Local directory')
+              : t('无在线更新源', 'No online update source');
+          manual.push(`${label} · ${kind}`);
+          return;
+        }
+        const list = unwrap(await manager.listVersions(name, {}));
+        if (list?.status !== 'listed' || !Array.isArray(list.versions)) {
+          throw new Error(list?.reason || list?.problem || t('检查失败', 'Check failed'));
+        }
+        // listVersions 只返回高于当前版本的版本，按新到旧排列。
+        const target = list.versions.find(v => v?.bundle === true && typeof v.version === 'string' && v.version && !v.prerelease
+          && v.incompatible === undefined && v.deprecated === undefined);
+        if (target) updates.push({ name, from: list.installed || version, to: target.version, registry: list.registry ?? null, enabled: pkg.enabled });
+        else current.push(`${label} · ${list.versions.length ? t('无兼容正式版', 'No compatible stable release') : t('已是最新', 'Up to date')}`);
+      }
       let cursor = 0;
       let checked = 0;
       async function checkNext() {
         while (ui.active() && cursor < candidates.length) {
-          const { name, version } = candidates[cursor++];
+          const pkg = candidates[cursor++];
           try {
-            const list = unwrap(await manager.listVersions(name, {}));
-            if (list?.status !== 'listed' || !Array.isArray(list.versions)) {
-              throw new Error(list?.reason || list?.problem || t('检查失败', 'Check failed'));
-            }
-            // listVersions 只返回高于当前版本的版本，按新到旧排列。
-            const target = list.versions.find(v => v?.bundle === true && typeof v.version === 'string' && v.version && !v.prerelease
-              && v.incompatible === undefined && v.deprecated === undefined);
-            if (target) updates.push({ name, from: list.installed || version, to: target.version, registry: list.registry ?? null });
+            await check(pkg);
           } catch (error) {
-            issues.push(`${name} · ${reason(error)}`);
+            issues.push(`${pkg.name || '—'} · ${reason(error)}`);
           }
           checked++;
           if (ui.active()) ui.progress(`${t('检查中', 'Checking')} ${checked}/${candidates.length}`);
@@ -2607,19 +2932,23 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       }
       await Promise.all(Array.from({ length: Math.min(3, candidates.length) }, checkNext));
       if (!ui.active()) return;
-      const warnings = issues.length ? [t('未能检查以下插件', 'Could not check these plugins'), ...issues].join('\n') : '';
+      const group = (title, rows) => rows.length ? `${title} (${rows.length})\n${rows.sort().join('\n')}` : '';
+      const warnings = group(t('检查失败', 'Check failed'), issues);
+      const summary = t(`共检查 ${checked} 个插件，可批量更新 ${updates.length} 个`, `Checked ${checked} plugins, ${updates.length} available for batch update`);
+      const report = [warnings, group(t('需手动核对或更新', 'Manual review or update'), manual),
+        group(t('无可用更新', 'No updates available'), current)];
       if (!updates.length) {
-        const message = candidates.length === 0 ? t('没有可检查的第三方 npm 插件', 'No eligible npm plugins')
-          : issues.length ? t('未发现可用更新，部分检查失败', 'No updates found. Some checks failed.')
-            : t('没有可用的兼容更新', 'No compatible updates available');
-        await ui.dialog(message, warnings || t('仅检查从 npm 仓库安装的第三方插件。', 'Only third-party npm registry plugins are checked.'));
+        const message = candidates.length === 0 ? t('没有单独安装的插件', 'No separately installed plugins')
+          : issues.length ? t('插件检查未全部成功', 'Some plugin checks failed')
+            : manual.length ? t('暂无可批量更新的插件', 'No batch updates available') : t('没有可用的兼容更新', 'No compatible updates available');
+        await ui.dialog(message, [summary, ...report].filter(Boolean).join('\n\n'));
         return;
       }
       // 自身热更新可能卸载当前模块，排到最后处理。
       updates.sort((a, b) => Number(a.name === NAME) - Number(b.name === NAME) || a.name.localeCompare(b.name));
-      const plan = updates.map(item => `${item.name}    ${item.from} → ${item.to}`).join('\n');
+      const plan = updates.map(item => `${item.name}    ${item.from} → ${item.to}${item.spec ? ' · Git' : ' · npm'}${disabledLabel(item)}`).join('\n');
       const confirmed = await ui.dialog(t(`更新 ${updates.length} 个插件？`, `Update ${updates.length} plugins?`),
-        [plan, warnings].filter(Boolean).join('\n\n'), t('确认更新', 'Update all'));
+        [summary, plan, ...report].filter(Boolean).join('\n\n'), t('确认更新', 'Update all'));
       if (!confirmed) return;
 
       let succeeded = 0;
@@ -2633,7 +2962,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           const run = async (approvedBuilds) => {
             const requestId = globalThis.crypto?.randomUUID?.() || `dcc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
             return unwrap(await manager.updateBundle(name, to, {
-              registry, requestId, ...(approvedBuilds ? { approvedBuilds } : {}),
+              registry, requestId, ...(item.spec ? { spec: item.spec } : {}), ...(approvedBuilds ? { approvedBuilds } : {}),
             }));
           };
           let result = await run();
@@ -2677,7 +3006,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       ].filter(Boolean).join('\n\n'));
     }
 
-    function installUpdateButton(ctx) {
+    function installUpdateButton(ctx, getMarket) {
       const manager = ctx.remote.pluginManager;
       if (!manager || !['listBundles', 'listVersions', 'updateBundle'].every(key => typeof manager[key] === 'function')) return;
       ctx.effect(() => {
@@ -2736,7 +3065,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           if (busy || !active() || refresh?.disabled) return;
           busy = true;
           try {
-            await updatePlugins(manager, { active, progress, dialog });
+            await updatePlugins(manager, { active, progress, dialog }, getMarket());
           } catch (error) {
             if (active()) await dialog(t('检查更新失败', 'Update check failed'), String(error?.message || error));
           } finally {
@@ -3357,7 +3686,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         }
       };
       return h('div', { className: 'dcc-page' },
-        h('div', { className: 'dcc-title' }, NAME),
+        h('div', { className: 'dcc-title' }, settingsLabel()),
         h('p', { className: 'dcc-intro' },
           zh ? '在保持原版 UI 大体布局不变的情况下，进行减小圆角、紧凑化、整洁化、高效化改进，使 UI 视觉更加冷静、专业、高效。同时添加余额显示。大部分改动可在设置中单独开关。' : 'Keeps the overall layout of the stock UI while tightening its radii, spacing and tidiness for a calmer, more professional and more efficient look. Also adds an account balance display. Most changes can be switched on or off individually in Settings.'),
         /* 无组名的操作区：总开关 + 重载前端界面 */
@@ -3444,6 +3773,12 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             desc: zh ? '隐藏会话悬停时除了菜单和置顶之外的其他按钮，避免拥挤遮盖过多标题。\n正常情况下这些按钮都已经在右键菜单中包含。若其他插件添加的按钮未在右键菜单包含，可以关闭此功能。' : 'Hide every button on a hovered session row except the "…" menu and pin, so they stop crowding the title.\nThese actions are normally in the right-click menu too; turn this off if a plugin adds a button that is not.',
             checked: prefs.hideRowButtons,
             onChange: update('hideRowButtons'),
+          }),
+          h(Row, {
+            title: zh ? '显示删除会话菜单' : 'Show Delete session in the menu',
+            desc: zh ? '右键点击侧栏会话，确认后永久删除本地记录。' : 'Right-click a sidebar session to permanently delete its local history after confirmation.',
+            checked: prefs.sessionDelete,
+            onChange: update('sessionDelete'),
           }),
           h(Row, {
             title: zh ? '会话前圆点' : 'Session leading dot',
@@ -3549,7 +3884,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           h('div', { className: 'dcc-group-title' }, zh ? '插件管理' : 'Plugin management'),
           h(Row, {
             title: zh ? '显示一键更新按钮' : 'Show Update all button',
-            desc: zh ? '在插件页「刷新」左侧检查第三方 npm 插件，确认版本后批量更新。' : 'Check third-party npm plugins from the button next to Refresh and confirm versions before updating.',
+            desc: zh ? '检查单独安装的插件，包括已停用的插件。内置插件随 DSH 升级，不列入检查。' : 'Check separately installed plugins, including disabled ones. Bundled plugins are updated with DSH.',
             checked: prefs.pluginUpdates,
             onChange: update('pluginUpdates'),
           })),
@@ -3610,9 +3945,9 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             'aria-hidden': 'true',
             onClick: () => setConfirmReset(false),
           }),
-          h('div', { className: 'dcc-modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': zh ? `重置 ${NAME} 设置` : `Reset ${NAME} settings` },
+          h('div', { className: 'dcc-modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': zh ? `重置${settingsLabel()}设置` : `Reset ${settingsLabel()} settings` },
             h('div', { className: 'dcc-modal-content' },
-              h('div', { className: 'dcc-modal-title' }, zh ? `重置 ${NAME} 设置` : `Reset ${NAME} settings`),
+              h('div', { className: 'dcc-modal-title' }, zh ? `重置${settingsLabel()}设置` : `Reset ${settingsLabel()} settings`),
               h('div', { className: 'dcc-modal-body' }, zh ? '将会重置本插件的所有设置项到默认状态。' : 'Every option in this plugin will be reset to its default.')),
             h('div', { className: 'dcc-modal-actions' },
               h('button', { type: 'button', className: 'dcc-modal-btn', onClick: () => setConfirmReset(false) }, zh ? '取消' : 'Cancel'),
@@ -3673,22 +4008,30 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           };
         }, `${NAME}: styles and preference attributes`);
 
+        ctx.inject(['slots', 'sessions'], installSessionDelete);
         /* 仅余额依赖账户服务。兼容 0.3 的点号写法，0.4 会规范化为 remote:account。 */
         ctx.inject(['slots', 'remote', 'remote.account'], installBalancePill);
-        ctx.inject(['remote', 'remote:pluginManager'], installUpdateButton);
+        let market;
+        ctx.inject(['remote', 'remote:pluginMarket'], (scope) => {
+          scope.effect(() => {
+            market = scope.remote.pluginMarket;
+            return () => { market = undefined; };
+          }, `${NAME}: optional plugin indexes`);
+        });
+        ctx.inject(['remote', 'remote:pluginManager'], scope => installUpdateButton(scope, () => market));
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
           id: 'ui-plus',
           order: 90,
-          label: () => NAME,
+          label: settingsLabel,
         }, Section));
 
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
           id: 'ui-plus',
           order: 90,
-          label: () => NAME,
+          label: settingsLabel,
         }, SectionIcon));
       },
     };

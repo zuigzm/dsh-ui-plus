@@ -62,6 +62,7 @@ test('首次拖动启用百分比模式，完整刻度限制在 60% 至 100%', (
     assert.equal(control('输入框宽度').value, expected);
     assert.equal(control('正文宽度').value, expected);
     assert.equal(root.style['--dcc-message-width'], `${expected}%`);
+    assert.equal(root.style['--dcc-message-scale'], String(expected / 100));
     assert.equal(root.style['--dcc-input-scale'], String(expected / 100));
   }
 });
@@ -72,6 +73,7 @@ test('关闭等宽后分别调整，重新联动保留独立值，退出百分�
   move('正文宽度', 95);
   move('输入框宽度', 68);
   assert.equal(root.style['--dcc-message-width'], '95%');
+  assert.equal(root.style['--dcc-message-scale'], '0.95');
   assert.equal(root.style['--dcc-input-scale'], '0.68');
   toggle('输入框与消息正文等宽', true);
   assert.equal(control('输入框宽度').value, 95);
@@ -79,6 +81,7 @@ test('关闭等宽后分别调整，重新联动保留独立值，退出百分�
   assert.equal(control('输入框宽度').value, 68);
   toggle('使用百分比宽度', false);
   assert.equal(root.style['--dcc-message-width'], undefined);
+  assert.equal(root.style['--dcc-message-scale'], undefined);
   assert.equal(root.style['--dcc-input-scale'], undefined);
   toggle('使用百分比宽度', true);
   assert.equal(root.style['--dcc-input-scale'], '0.68');

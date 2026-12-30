@@ -35,8 +35,8 @@ function setup(getBalance) {
     register: ({ name }, component) => { components[name] = component; },
   };
   assert.deepEqual([...plugin.inject], ['slots']);
-  plugin.apply({ slots, effect() {}, inject(_, install) {
-    if (getBalance) install({ slots, remote: { account: { getBalance } }, effect(fn) { dispose = fn(); } });
+  plugin.apply({ slots, effect() {}, inject(deps, install) {
+    if (getBalance && deps.includes('remote.account')) install({ slots, remote: { account: { getBalance } }, effect(fn) { dispose = fn(); } });
   } });
   const render = components['conversation.composer.dock'];
   render?.();
