@@ -1,6 +1,9 @@
 {
-  "name": "dsh-ui-alt",
-  "version": "0.3.104",
+  "name": "dsh-ui-plus",
+  "version": "0.1.0",
+  "scripts": {
+    "test": "node --check client.js && node --check index.js && node --test"
+  },
   "private": false,
   "type": "module",
   "description": "在保持原版 UI 大体布局不变的情况下，进行减小圆角、紧凑化、整洁化、高效化改进，使 UI 视觉更加冷静、专业、高效。同时添加余额显示。大部分改动可在设置中单独开关。",
@@ -17,13 +20,13 @@
     "ui",
     "compact"
   ],
-  "homepage": "https://github.com/AomiRaku/dsh-ui-alt#readme",
+  "homepage": "https://github.com/zuigzm/dsh-ui-plus#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/AomiRaku/dsh-ui-alt.git"
+    "url": "git+https://github.com/zuigzm/dsh-ui-plus.git"
   },
   "bugs": {
-    "url": "https://github.com/AomiRaku/dsh-ui-alt/issues"
+    "url": "https://github.com/zuigzm/dsh-ui-plus/issues"
   },
   "exports": {
     ".": "./index.js",
@@ -38,6 +41,9 @@
     "locale/*.json",
     "icon.svg",
     "README.md",
+    "CHANGELOG.md",
+    "assets/width-settings.png",
+    "assets/plugin-toolbar.png",
     "LICENSE"
   ],
   "dsh": {

@@ -16,9 +16,9 @@ body:
   - type: input
     id: plugin-version
     attributes:
-      label: dsh-ui-alt 版本 / dsh-ui-alt Version
-      description: 请填写当前使用的 dsh-ui-alt 版本。/ The dsh-ui-alt version you are using.
-      placeholder: 0.x.xxx
+      label: dsh-ui-plus 版本 / dsh-ui-plus Version
+      description: 请填写当前使用的 dsh-ui-plus 版本。/ The dsh-ui-plus version you are using.
+      placeholder: 0.1.0
     validations:
       required: true
   - type: textarea

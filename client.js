@@ -1,13 +1,14 @@
 window.__ModuleLoader__.load({
-  id: 'dsh-ui-alt',
+  id: 'dsh-ui-plus',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
 
-    const STORAGE_KEY = 'dsh-ui-alt:prefs:v1';
+    const NAME = 'dsh-ui-plus';
+    const STORAGE_KEY = `${NAME}:prefs:v1`;
     /* 发版时与 package.json 的 version 一起改：设置页底部会显示这两个值 */
-    const VERSION = '0.3.104';
-    const UPDATED = '2026-12-15';
+    const VERSION = '0.1.0';
+    const UPDATED = '2026-12-30';
     const DEFAULTS = {
       radiusDensity: true,
       invertNewSession: true,
@@ -24,7 +25,13 @@ window.__ModuleLoader__.load({
       compactHeader: true,
       compactAlwaysShow: false,
       navCollapse: true,
+      matchComposerWidth: true,
+      percentWidths: false,
+      messageWidth: 80,
+      composerWidth: 80,
+      compactComposerNotices: true,
       optimizeStatsLayout: true,
+      pluginUpdates: true,
       showBalance: true,
       balanceThreshold: 3,
       balanceDecimals: 2,
@@ -38,13 +45,43 @@ window.__ModuleLoader__.load({
       return lang.startsWith('zh');
     };
 
+    const clampWidth = (value) => Number.isFinite(value)
+      ? Math.max(60, Math.min(100, Math.round(value))) : 80;
+
     function readPrefs() {
       try {
-        const raw = localStorage.getItem(STORAGE_KEY);
-        return raw === null ? { ...DEFAULTS } : { ...DEFAULTS, ...JSON.parse(raw) };
+        /* 新插件尚未保存设置时沿用旧版偏好，不覆盖旧版数据。 */
+        const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem('dsh-ui-alt:prefs:v1');
+        const prefs = { ...DEFAULTS, ...JSON.parse(raw) };
+        prefs.messageWidth = clampWidth(prefs.messageWidth);
+        prefs.composerWidth = clampWidth(prefs.composerWidth);
+        return prefs;
       } catch {
         return { ...DEFAULTS };
       }
+    }
+
+    function clearPrefsAttributes() {
+      const { dataset } = document.documentElement;
+      for (const key of Object.keys(dataset)) {
+        if (key.startsWith('dcc')) delete dataset[key];
+      }
+      clearWidths();
+    }
+
+    function clearWidths() {
+      const { style } = document.documentElement;
+      style.removeProperty('--dcc-message-width');
+      style.removeProperty('--dcc-input-scale');
+    }
+
+    function applyWidths(prefs) {
+      const root = document.documentElement;
+      root.dataset.dccPercentWidths = prefs.percentWidths ? 'on' : 'off';
+      if (!prefs.percentWidths) return clearWidths();
+      root.style.setProperty('--dcc-message-width', `${prefs.messageWidth}%`);
+      const inputWidth = prefs.matchComposerWidth ? prefs.messageWidth : prefs.composerWidth;
+      root.style.setProperty('--dcc-input-scale', String(inputWidth / 100));
     }
 
     function applyPrefs(prefs) {
@@ -52,8 +89,7 @@ window.__ModuleLoader__.load({
       /* 总开关关掉时，把本插件写上去的所有属性全部摘掉：
          不受单独开关控制的那部分修复（标题栏去线、侧栏边距等）也一并失效。 */
       if (!prefs.enabled) {
-        const keys = Object.keys(root.dataset).filter((key) => key.startsWith('dcc'));
-        for (const key of keys) delete root.dataset[key];
+        clearPrefsAttributes();
         root.dataset.dccEnabled = 'off';
         return;
       }
@@ -71,26 +107,31 @@ window.__ModuleLoader__.load({
       root.dataset.dccRowButtons = prefs.hideRowButtons ? 'on' : 'off';
       root.dataset.dccHeaderFade = prefs.headerFade ? 'on' : 'off';
       root.dataset.dccCompactHeader = prefs.compactHeader ? 'on' : 'off';
-    root.dataset.dccAlwaysShow = prefs.compactAlwaysShow ? 'on' : 'off';
+      root.dataset.dccAlwaysShow = prefs.compactAlwaysShow ? 'on' : 'off';
       root.dataset.dccCollapse = prefs.navCollapse ? 'on' : 'off';
+      root.dataset.dccComposerWidth = prefs.matchComposerWidth ? 'on' : 'off';
+      applyWidths(prefs);
+      root.dataset.dccNotices = prefs.compactComposerNotices ? 'on' : 'off';
       root.dataset.dccStats = prefs.optimizeStatsLayout ? 'on' : 'off';
+      root.dataset.dccUpdates = prefs.pluginUpdates ? 'on' : 'off';
       root.dataset.dccBalance = prefs.showBalance ? 'on' : 'off';
       root.dataset.dccPointer = prefs.pointerNormalize ? 'on' : 'off';
       root.dataset.dccSelect = prefs.textSelectLimit ? 'on' : 'off';
     }
 
-    function savePrefs(prefs) {
+    function savePrefs(prefs, widthsOnly = false) {
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
       } catch {
         /* 存储不可用时只影响下次启动的持久化 */
       }
-      applyPrefs(prefs);
+      if (widthsOnly && prefs.enabled) applyWidths(prefs);
+      else applyPrefs(prefs);
     }
 
     const css = `
 /* ============================================================
-   dsh-ui-alt
+   dsh-ui-plus
    圆角收紧 + 紧凑 + 冷静，以及侧栏/新会话等针对性调整。
    所有效果由 html[data-dcc-*] 开关控制，设置页可逐项切换。
    ============================================================ */
@@ -258,6 +299,31 @@ html[data-dcc-transition="off"] .dcc-modal-card {
   background: var(--dsw-alias-label-primary);
   opacity: .88;
 }
+html:not([data-dcc-updates="on"]) [data-dcc-update-all] { display: none !important; }
+[data-plugin-toolbar] [data-dcc-update-all] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+[data-dcc-update-all] svg { flex: none; }
+[data-dcc-update-all][aria-busy="true"] { opacity: .65; }
+.dcc-update-dialog {
+  padding: 0;
+  width: min(480px, calc(100vw - 32px));
+  max-height: 85vh;
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
+  border: 1px solid var(--dsw-alias-border-l2, #8884);
+  border-radius: var(--dsw-radius-lg, 12px);
+  box-shadow: 0 12px 42px #0002;
+}
+.dcc-update-dialog::backdrop { background: rgb(0 0 0 / 38%); }
+.dcc-update-dialog .dcc-modal-body { overflow-wrap: anywhere; max-height: 52vh; overflow: auto; user-select: text !important; }
+.dcc-update-dialog .dcc-modal-actions { flex-wrap: wrap; }
+.dcc-update-dialog .dcc-modal-btn { min-height: 30px; height: auto; }
 /* 破坏性操作：常态无底色、文字红；悬停补一层淡红 */
 .dcc-modal-primary {
   border-color: transparent;
@@ -298,6 +364,30 @@ html[data-dcc-enabled="off"] .dcc-page .dcc-group:not(.dcc-primary) {
 .dcc-input:checked + .dcc-track { border-color: transparent; background: var(--dsw-alias-label-primary); }
 .dcc-input:checked + .dcc-track .dcc-thumb { transform: translateX(16px); background: var(--dsw-alias-label-primary-foreground); }
 .dcc-input:focus-visible + .dcc-track { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+
+/* 宽度滑杆保留完整刻度，灰色区段表示低于允许的最小宽度。 */
+.dcc-width-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; }
+.dcc-width-value { color: var(--dsw-alias-label-secondary); font-size: 13px; font-variant-numeric: tabular-nums; }
+.dcc-width-scale { grid-column: 1 / -1; position: relative; padding-bottom: 16px; }
+.dcc-width-range {
+  display: block; width: 100%; height: 24px; margin: 0; padding: 0;
+  appearance: none; background: transparent; border: 0; cursor: pointer;
+  --dcc-accent: var(--dsw-alias-brand-primary, #4275ec);
+  --dcc-track: linear-gradient(to right, var(--dsw-alias-border-l2, #e3e5ea) 60%,
+    var(--dcc-accent) 60% var(--dcc-progress), var(--dsw-alias-border-l3, #c4cad5) var(--dcc-progress));
+}
+.dcc-width-range::-webkit-slider-runnable-track { height: 5px; border-radius: 4px; background: var(--dcc-track); }
+.dcc-width-range::-moz-range-track { height: 5px; border-radius: 4px; background: var(--dcc-track); }
+.dcc-width-range::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; margin-top: -4.5px; border-radius: 50%;
+  background: var(--dcc-accent); border: 2px solid var(--dsw-alias-bg-layer-1, white); box-shadow: 0 0 0 1px var(--dcc-accent);
+}
+.dcc-width-range::-moz-range-thumb { background: var(--dcc-accent); border: 0; width: 14px; height: 14px; border-radius: 50%; }
+.dcc-width-range:focus-visible { outline: 2px solid var(--dcc-accent); outline-offset: 2px; border-radius: 4px; }
+.dcc-width-scale span { position: absolute; bottom: 0; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
+.dcc-width-scale span:first-of-type { left: 0; }
+.dcc-width-scale span:nth-of-type(2) { left: 60%; transform: translateX(-50%); }
+.dcc-width-scale span:last-of-type { right: 0; }
 
 /* ---------- 圆角与密度 ---------- */
 html[data-dcc-radius="on"] {
@@ -1205,54 +1295,112 @@ html[data-dcc-enabled="on"] [data-dsh-boot] [data-dcc-hint-fish] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* ---------- 输入框下方状态行：速率/缓存靠左，上下文环推到最右 ---------- */
-/* 宿主的 _dock 只有 280px 宽且居中，里面是两个子项：左边的胶囊组和包着环的
-   A6Bq1a_root。这里不撑满容器，而是套用聊天内容区的宽度变量并居中——
-   这样它会跟着「页面边距」一起走，不会顶到内容区外面。 */
-html[data-dcc-stats="on"] [class*="_dock"]:has(button[aria-haspopup="dialog"]) {
+/* ---------- 输入框上方：保留目标编辑器和 WSL 原有警告、操作 ---------- */
+html[data-dcc-notices="on"] [data-goal-bar] { container: dcc-goal / inline-size; }
+html[data-dcc-notices="on"] [data-goal-bar] > [class*="_bar"]:not([class*="_editBar"]) {
+  height: auto;
+  min-height: 32px;
+  padding-block: 2px;
+  gap: 6px;
+}
+html[data-dcc-notices="on"] [data-goal-bar] > :not([class*="_editBar"]) > [class*="_actions"] { gap: 2px; }
+@container dcc-goal (max-width: 270px) {
+  html[data-dcc-notices="on"] [data-goal-bar] > [class*="_bar"]:not([class*="_editBar"]) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  [data-goal-bar] [class*="_objective"] { order: 1; flex-basis: 100%; }
+  [data-goal-bar] [class*="_actions"] { margin-inline-start: auto; }
+}
+/* WSL 插件使用内联样式。限定插槽和插件，避免改到其它 status 提示。 */
+html[data-dcc-notices="on"] [data-slot="conversation.input.dock"] > [data-plugin="dsh-plugin-wsl-env"] > [role="status"] {
+  padding: 4px 10px !important;
+  gap: 4px 10px !important;
+  flex-wrap: wrap;
+}
+html[data-dcc-notices="on"] [data-slot="conversation.input.dock"] > [data-plugin="dsh-plugin-wsl-env"] > [role="status"] > :first-child {
+  flex: 1 1 14rem !important;
+  flex-flow: row wrap !important;
+  align-items: baseline;
+  gap: 2px 10px !important;
+  overflow-wrap: anywhere;
+}
+html[data-dcc-notices="on"] [data-slot="conversation.input.dock"] > [data-plugin="dsh-plugin-wsl-env"] > [role="status"] > :last-child {
+  margin-inline-start: auto;
+  max-width: 100%;
+}
+
+/* 百分比相对于当前会话扣除边距后的可用宽度。只调整顶层消息列，
+   避免嵌套的工具过程也按比例再次缩小。 */
+html[data-dcc-percent-widths="on"] [data-conversation-scroll] [data-chat-flow][class*="_column"] {
+  max-width: var(--dcc-message-width);
+}
+/* 提示栏在输入框的外层，先扣除消息列的两侧留白再缩放。 */
+html[data-dcc-percent-widths="on"] [data-slot="conversation.input.dock"] :is([data-goal-bar], [data-plugin="dsh-plugin-wsl-env"] > [role="status"]) {
+  max-width: calc((100% - 2 * var(--dsh-composer-side-clearance, 16px) - 32px) * var(--dcc-input-scale)) !important;
+}
+html[data-dcc-percent-widths="on"] [data-goal-bar] > [class*="_bar"] { max-width: 100%; }
+/* 输入框和统计栏共用相同的百分比基准。欢迎页沿用宿主布局。 */
+html:is([data-dcc-composer-width="on"], [data-dcc-percent-widths="on"]) [data-conversation-region="composer"] :not([class*="_hero"]):has(> [data-composer-card]) {
+  padding-inline: calc(var(--dsh-composer-side-clearance, 16px) + 16px);
+  --dsh-composer-card-max-width: var(--dsh-chat-content-width, 100%);
+}
+html[data-dcc-percent-widths="on"] [data-conversation-region="composer"] :not([class*="_hero"]):has(> [data-composer-card]) {
+  --dsh-composer-card-max-width: calc(100% * var(--dcc-input-scale));
+}
+
+/* DSH 0.4 在 dock 上重置了两项宽度变量。提前在卡片和 dock 的共同父级
+   解析宽度，保留窄栏的百分比上限，不改变宿主对子元素的变量隔离。 */
+html[data-dcc-stats="on"] :has(> [data-composer-dock]) {
+  --dcc-dock-width: var(--dsh-composer-card-max-width, calc(var(--dsh-chat-content-width, 100%) + 32px));
+}
+html[data-dcc-stats="on"] [data-composer-dock] {
+  container: dcc-stats / inline-size;
   box-sizing: border-box !important;
-  width: calc(var(--dsh-chat-content-width, 100%) + 24px) !important;
-  max-width: calc(var(--dsh-chat-content-width, 100%) + 24px) !important;
+  width: 100% !important;
+  max-width: var(--dcc-dock-width, 100%) !important;
+  padding-inline: var(--dsh-composer-dock-inset, 8px);
   margin-inline: auto !important;
   justify-content: flex-start !important;
+  flex-wrap: wrap;
+  gap: 2px 8px;
 }
-/* 速率/缓存/余额成组留在左边，包着环的那个 root 吃掉剩余空间，被顶到最右 */
-html[data-dcc-stats="on"] [class*="_dock"] > [class*="_root"]:has(button[aria-haspopup="dialog"]) {
-  margin-left: auto !important;
+html[data-dcc-stats="on"] [data-composer-dock] [data-composer-stat] { max-width: 100%; }
+html[data-dcc-stats="on"] [data-composer-dock] > [class*="_root"]:has(button[aria-haspopup="dialog"]) {
+  margin-inline-start: auto !important;
+}
+/* 按实际会话栏宽度调整，兼容分屏和右侧面板。 */
+@container dcc-stats (max-width: 500px) {
+  [data-composer-dock] [data-composer-stat="activity"],
+  [data-composer-dock] > [class*="_root"]:has(button[aria-haspopup="dialog"]) {
+    order: -1;
+  }
+  html[data-dcc-stats="on"] [data-composer-dock]:has(> [class*="_root"] button[aria-haspopup="dialog"]) [data-composer-stat="activity"] {
+    flex-basis: calc(100% - 76px);
+    max-width: calc(100% - 76px);
+  }
+  [data-composer-dock] .dcc-balance { margin-inline-start: auto; }
 }
 
-/* 余额：用伪元素 + CSS 变量渲染，不往 React 的 DOM 里插任何节点。
-   旁边的速率/缓存是 React 自己渲染的，更新时只改文本；外挂节点会在
-   React 重排子节点时被摘掉，于是每次刷新都闪一下——伪元素没有这个问题。
-
-   目标版本 DSH 0.3.0-rc.2+：插槽会给每个槽位贡献包一层 display:contents
-   的 [data-slot-item]，activity / usage 两个锚点 [data-composer-stat] 不再
-   互为兄弟，所以按包装层的兄弟关系找最后一个含统计项的包装，只在它里面
-   的锚点上挂伪元素。
-   注意不能把 :has() 嵌进 :has() 的参数里——CSS 选择器不允许嵌套 :has，
-   整条规则会失效（余额整个消失）。这里用 :not(:has(~ ... 后代)) 描述
-   「后面的包装里还有统计项」。 */
-html[data-dcc-balance="on"] [data-composer-dock] [data-slot-item]:has([data-composer-stat]):not(:has(~ [data-slot-item] [data-composer-stat])) [data-composer-stat]::after {
-  content: var(--dcc-balance-text, '');
+/* 余额作为独立插槽项参与换行，不依赖统计项的数量和排列顺序。 */
+.dcc-balance { display: none; }
+html[data-dcc-balance="on"] .dcc-balance {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  align-self: center;
-  margin-left: 16px;
-  padding-left: 23px;
-  min-height: 16px;
-  font-size: 12px;
-  line-height: 16px;
+  gap: 6px;
+  padding: 1px 8px;
+  box-sizing: border-box;
+  max-width: 100%;
+  font-size: calc(var(--dsh-content-font-size-secondary, 13px) - 1px);
+  line-height: calc(20px + var(--dsh-content-font-delta-secondary, 0px));
+  font-variant-numeric: tabular-nums;
   color: var(--dsw-alias-label-tertiary);
-  white-space: nowrap;
-  /* 钱包图标用 background 贴上去：伪元素里塞不进 SVG 元素，
-     图标颜色只能写死（中灰），深浅主题下都能看 */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%238a8a8a' stroke-width='1'%3E%3Crect x='1.5' y='4' width='13' height='9' rx='2.5'/%3E%3Cpath d='M1.5 7.2h13'/%3E%3Ccircle cx='11.6' cy='9.8' r='0.9' fill='%238a8a8a' stroke='none'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: left center;
-  background-size: 16px 16px;
+  overflow-wrap: anywhere;
 }
-/* 低于阈值时整段变红 */
-html[data-dcc-balance="on"][data-dcc-balance-low="on"] [data-composer-dock] [data-slot-item]:has([data-composer-stat]):not(:has(~ [data-slot-item] [data-composer-stat])) [data-composer-stat]::after {
+html[data-dcc-stats="off"] [data-composer-dock]:has(.dcc-balance) { flex-wrap: wrap; }
+.dcc-balance svg { flex: none; }
+.dcc-balance [data-low="true"] {
   color: var(--dsw-alias-state-error-primary);
 }
 /* 设置页的数值输入框 */
@@ -2108,7 +2256,8 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
      * 弹一个对话框，把决定权交回给用户。
      */
     function installFirstRunNotice() {
-      const KEY = 'dsh-ui-alt:installed';
+      if (document.documentElement.dataset.dccEnabled !== 'on') return () => {};
+      const KEY = `${NAME}:installed`;
       let last = null;
       try {
         last = localStorage.getItem(KEY);
@@ -2160,7 +2309,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         modal.className = 'dcc-modal';
         modal.setAttribute('role', 'dialog');
         modal.setAttribute('aria-modal', 'true');
-        modal.setAttribute('aria-label', isZh() ? 'UI 改进' : 'UI improvements');
+        modal.setAttribute('aria-label', NAME);
 
         const mask = document.createElement('div');
         mask.className = 'dcc-modal-mask';
@@ -2173,7 +2322,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
 
         const title = document.createElement('div');
         title.className = 'dcc-modal-title';
-        title.textContent = isZh() ? 'UI 改进' : 'UI improvements';
+        title.textContent = `${NAME} ${VERSION}`;
 
         const body = document.createElement('div');
         body.className = 'dcc-modal-body';
@@ -2417,102 +2566,324 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       };
     }
 
+    /* 批量更新规则参考 Glasscomet/dsh-plugin-update-assistant 1.0.2 (MIT)。
+       检查仅由工具栏点击触发。安装、兼容性校验和回滚都交给宿主。 */
+    async function updatePlugins(manager, ui) {
+      const t = (zh, en) => isZh() ? zh : en;
+      const reason = (error) => String(error?.diagnostic || error?.message || error?.code || error ||
+        t('未知错误', 'Unknown error')).replace(/\s+/g, ' ').slice(0, 260);
+      const unwrap = (answer) => {
+        if (answer?.ok !== true) throw new Error(reason(answer?.error));
+        return answer.value;
+      };
+      ui.progress(t('检查中…', 'Checking…'));
+      const bundles = unwrap(await manager.listBundles({}));
+      if (!Array.isArray(bundles)) throw new Error(t('无法读取插件列表', 'Invalid plugin list'));
+      const candidates = bundles.filter(pkg => pkg?.installed === true && pkg.update === 'registry'
+        && pkg.removable === true && pkg.availability !== 'installation'
+        && typeof pkg.name === 'string' && pkg.name && typeof pkg.version === 'string' && pkg.version);
+      const updates = [];
+      const issues = [];
+      let cursor = 0;
+      let checked = 0;
+      async function checkNext() {
+        while (ui.active() && cursor < candidates.length) {
+          const { name, version } = candidates[cursor++];
+          try {
+            const list = unwrap(await manager.listVersions(name, {}));
+            if (list?.status !== 'listed' || !Array.isArray(list.versions)) {
+              throw new Error(list?.reason || list?.problem || t('检查失败', 'Check failed'));
+            }
+            // listVersions 只返回高于当前版本的版本，按新到旧排列。
+            const target = list.versions.find(v => v?.bundle === true && typeof v.version === 'string' && v.version && !v.prerelease
+              && v.incompatible === undefined && v.deprecated === undefined);
+            if (target) updates.push({ name, from: list.installed || version, to: target.version, registry: list.registry ?? null });
+          } catch (error) {
+            issues.push(`${name} · ${reason(error)}`);
+          }
+          checked++;
+          if (ui.active()) ui.progress(`${t('检查中', 'Checking')} ${checked}/${candidates.length}`);
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(3, candidates.length) }, checkNext));
+      if (!ui.active()) return;
+      const warnings = issues.length ? [t('未能检查以下插件', 'Could not check these plugins'), ...issues].join('\n') : '';
+      if (!updates.length) {
+        const message = candidates.length === 0 ? t('没有可检查的第三方 npm 插件', 'No eligible npm plugins')
+          : issues.length ? t('未发现可用更新，部分检查失败', 'No updates found. Some checks failed.')
+            : t('没有可用的兼容更新', 'No compatible updates available');
+        await ui.dialog(message, warnings || t('仅检查从 npm 仓库安装的第三方插件。', 'Only third-party npm registry plugins are checked.'));
+        return;
+      }
+      // 自身热更新可能卸载当前模块，排到最后处理。
+      updates.sort((a, b) => Number(a.name === NAME) - Number(b.name === NAME) || a.name.localeCompare(b.name));
+      const plan = updates.map(item => `${item.name}    ${item.from} → ${item.to}`).join('\n');
+      const confirmed = await ui.dialog(t(`更新 ${updates.length} 个插件？`, `Update ${updates.length} plugins?`),
+        [plan, warnings].filter(Boolean).join('\n\n'), t('确认更新', 'Update all'));
+      if (!confirmed) return;
+
+      let succeeded = 0;
+      const restart = [];
+      const failures = [];
+      for (const [i, item] of updates.entries()) {
+        if (!ui.active()) return;
+        const { name, to, registry } = item;
+        ui.progress(`${t('更新中', 'Updating')} ${i + 1}/${updates.length}`, name);
+        try {
+          const run = async (approvedBuilds) => {
+            const requestId = globalThis.crypto?.randomUUID?.() || `dcc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+            return unwrap(await manager.updateBundle(name, to, {
+              registry, requestId, ...(approvedBuilds ? { approvedBuilds } : {}),
+            }));
+          };
+          let result = await run();
+          if (!ui.active()) return;
+          const failed = change => ['failed', 'cancelled'].includes(change?.application);
+          const pending = result?.result?.pendingBuilds;
+          if (result?.step === 'install' && failed(result.result) && !failed(result.restore) && Array.isArray(pending)) {
+            const builds = [...new Set(pending.filter(key => typeof key === 'string' && key.trim()))];
+            if (builds.length) {
+              const allow = await ui.dialog(t('是否允许构建脚本？', 'Allow build scripts?'),
+                [`${name} → ${to}`, builds.join('\n'), t('允许后，这些包可以执行构建脚本。权限会保存在当前配置中，即使重试失败也会保留。',
+                  'These packages may run build scripts. Permission stays in this profile even if the retry fails.')].join('\n\n'),
+                t('允许并重试', 'Allow and retry'), t('跳过', 'Skip'));
+              if (!ui.active()) return;
+              if (!allow) {
+                failures.push(`${name} · ${t('已跳过构建脚本授权', 'Build scripts skipped')}`);
+                continue;
+              }
+              result = await run(builds);
+            }
+          }
+          const change = result?.result;
+          if (failed(result?.restore)) throw new Error(t('更新和回滚均失败，请在插件页检查安装状态', 'Update and rollback failed. Check the installation.'));
+          if (result?.step !== 'install') {
+            throw new Error(reason(change?.error || t('未完成安装，请检查插件状态', 'Installation incomplete. Check plugin status.')));
+          }
+          if (!['applied', 'restart-required'].includes(change?.application)) {
+            throw new Error(reason(change?.error || change?.application));
+          }
+          succeeded++;
+          if (change.application === 'restart-required') restart.push(name);
+        } catch (error) {
+          failures.push(`${name} · ${reason(error)}`);
+        }
+      }
+      if (!ui.active()) return;
+      await ui.dialog(t('插件更新结果', 'Plugin update results'), [
+        t(`成功 ${succeeded} 个，未完成 ${failures.length} 个`, `${succeeded} succeeded, ${failures.length} incomplete`),
+        restart.length && [t('重启 DSH 后生效', 'Restart DSH to apply'), ...restart].join('\n'),
+        failures.join('\n'), warnings,
+      ].filter(Boolean).join('\n\n'));
+    }
+
+    function installUpdateButton(ctx) {
+      const manager = ctx.remote.pluginManager;
+      if (!manager || !['listBundles', 'listVersions', 'updateBundle'].every(key => typeof manager[key] === 'function')) return;
+      ctx.effect(() => {
+        const t = (zh, en) => isZh() ? zh : en;
+        const toolbarSelector = '[data-plugin-panel] [data-plugin-toolbar]';
+        let disposed = false;
+        let busy = false;
+        let cancelDialog;
+        let refresh;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.dccUpdateAll = '';
+        button.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2v8m-3-3 3 3 3-3M2 10v2a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-2"/></svg>';
+        const label = document.createElement('span');
+        button.append(label);
+        const active = () => !disposed && document.documentElement.dataset.dccUpdates === 'on';
+        const progress = (text, detail) => {
+          label.textContent = text;
+          button.title = detail ? `${text} · ${detail}` : text;
+          button.setAttribute('aria-label', button.title);
+          button.setAttribute('aria-busy', String(busy));
+          button.disabled = busy || !!refresh?.disabled;
+        };
+        const reset = () => progress(t('一键更新', 'Update all'));
+
+        // 原生模态框负责焦点和 Escape。所有包名、诊断和版本均按纯文本呈现。
+        const dialog = (title, body, accept, dismiss) => new Promise((resolve) => {
+          const modal = document.createElement('dialog');
+          modal.className = 'dcc-update-dialog';
+          modal.setAttribute('aria-label', title);
+          const add = (parent, tag, className, text = '') => {
+            const node = document.createElement(tag);
+            node.className = className;
+            node.textContent = text;
+            parent.append(node);
+            return node;
+          };
+          const content = add(modal, 'div', 'dcc-modal-content');
+          add(content, 'div', 'dcc-modal-title', title);
+          add(content, 'div', 'dcc-modal-body', body);
+          const actions = add(modal, 'div', 'dcc-modal-actions');
+          const finish = (confirmed) => {
+            cancelDialog = undefined;
+            modal.close();
+            modal.remove();
+            resolve(confirmed);
+          };
+          cancelDialog = () => finish(false);
+          modal.oncancel = event => { event.preventDefault(); finish(false); };
+          add(actions, 'button', 'dcc-modal-btn', dismiss || (accept ? t('取消', 'Cancel') : t('关闭', 'Close'))).onclick = cancelDialog;
+          if (accept) add(actions, 'button', 'dcc-modal-btn dcc-modal-cta', accept).onclick = () => finish(true);
+          document.body.append(modal);
+          modal.showModal();
+        });
+        button.onclick = async () => {
+          if (busy || !active() || refresh?.disabled) return;
+          busy = true;
+          try {
+            await updatePlugins(manager, { active, progress, dialog });
+          } catch (error) {
+            if (active()) await dialog(t('检查更新失败', 'Update check failed'), String(error?.message || error));
+          } finally {
+            busy = false;
+            if (!disposed) reset();
+          }
+        };
+
+        // 当前宿主没有工具栏插槽。沿用刷新按钮的样式和窄屏标签类，
+        // 识别结构而非翻译文本。仅在插件页挂载、重建或按钮状态变化时处理。
+        const attach = () => {
+          const toolbar = active() && document.querySelector(toolbarSelector);
+          const next = toolbar && toolbar.querySelector('button[aria-busy][aria-label]:not([data-dcc-update-all])');
+          if (!next) {
+            button.remove();
+            refresh = undefined;
+            return;
+          }
+          refresh = next;
+          let anchor = refresh;
+          while (anchor.parentElement !== toolbar) anchor = anchor.parentElement;
+          button.className = refresh.className;
+          label.className = refresh.querySelector('[class*="_toolbarLabel"]')?.className || '';
+          if (!busy) reset();
+          if (anchor.previousElementSibling !== button) toolbar.insertBefore(button, anchor);
+        };
+        const observer = new MutationObserver(records => {
+          for (const record of records) {
+            if (record.type === 'attributes') {
+              if (record.target === refresh && !busy) button.disabled = refresh.disabled;
+              if (record.target === document.documentElement) attach();
+              continue;
+            }
+            if (!active() || (refresh?.isConnected && button.isConnected)) continue;
+            if (refresh || Array.from(record.addedNodes).some(node => node.nodeType === 1 &&
+              (node.closest('[data-plugin-toolbar]') || (node.childElementCount && node.querySelector('[data-plugin-toolbar]'))))) {
+              attach();
+              break;
+            }
+          }
+        });
+        observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['disabled'] });
+        observer.observe(document.documentElement, { attributeFilter: ['data-dcc-updates', 'lang'] });
+        attach();
+        return () => {
+          disposed = true;
+          observer.disconnect();
+          cancelDialog?.();
+          button.remove();
+          button.onclick = null;
+        };
+      }, `${NAME}: plugin update toolbar`);
+    }
+
     /**
      * 在输入框下方的状态行里显示账户余额，走宿主的账户接口
      * （ctx.remote.account.getBalance）。取不到就静默不显示，不影响其他功能。
      */
     function installBalancePill(ctx) {
-      let refresh = null;
-      let text = '';
-      let low = false;
-      /* 原始金额与币种单独留着：改小数位或阈值时要能重新格式化，
-         只存格式化后的字符串就回不去了。 */
-      let rawAmount = null;
-      let symbol = '¥';
-
-      const identity = () => ({
-        version: VERSION,
-        locale: navigator.language || 'zh-CN',
-        timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
-      });
-
-      /* 只写 CSS 变量和 html 上的标记位，不碰 React 的节点树。
-         伪元素没有「被 React 摘掉再补回」这一步，所以刷新时不会闪。 */
-      const sync = () => {
-        if (text === '') return;
-        const root = document.documentElement;
-        /* 总开关关闭时不再写这两个值，否则会留下一个永远显示余额的伪元素 */
-        if (root.dataset.dccEnabled !== 'on') {
-          root.style.removeProperty('--dcc-balance-text');
-          if (root.dataset.dccBalanceLow !== undefined) delete root.dataset.dccBalanceLow;
-          return;
-        }
-        const next = JSON.stringify(`余额 ${text}`);
-        if (root.style.getPropertyValue('--dcc-balance-text') !== next) {
-          root.style.setProperty('--dcc-balance-text', next);
-        }
-        const flag = low ? 'on' : 'off';
-        if (root.dataset.dccBalanceLow !== flag) root.dataset.dccBalanceLow = flag;
+      /* 分屏时多个输入框共享一次请求。订阅者全部离开后停止轮询。 */
+      const listeners = new Set();
+      let snapshot = null;
+      let timer;
+      let generation = 0;
+      let running = false;
+      let disposed = false;
+      const getSnapshot = () => snapshot;
+      const publish = (value) => {
+        snapshot = value;
+        for (const listener of listeners) listener();
       };
+      const load = async (revision) => {
+        let next = null;
+        try {
+          const res = await ctx.remote.account.getBalance({
+            version: VERSION,
+            locale: navigator.language || 'zh-CN',
+            timezoneOffsetSeconds: -new Date().getTimezoneOffset() * 60,
+          });
+          const wallets = res?.ok && res.value?.status === 'ready' ? res.value.value : null;
+          if (Array.isArray(wallets)) {
+            const wallet = wallets.find((w) => w?.currency === 'CNY') || wallets[0];
+            const amount = typeof wallet?.balance === 'string' && wallet.balance.trim() ? Number(wallet.balance) : NaN;
+            if (Number.isFinite(amount)) next = { amount, currency: wallet.currency };
+          }
+        } catch {
+          /* 账户不可用时清空上次结果。 */
+        }
+        if (revision !== generation) return;
+        publish(next);
+        timer = window.setTimeout(() => load(revision), 40000);
+      };
+      const sync = () => {
+        const { dccEnabled, dccBalance } = document.documentElement.dataset;
+        const active = !disposed && listeners.size > 0 && !document.hidden && dccEnabled === 'on' && dccBalance === 'on';
+        if (active === running) return;
+        running = active;
+        generation++;
+        window.clearTimeout(timer);
+        if (active) void load(generation);
+        else publish(null);
+      };
+      const subscribe = (listener) => {
+        listeners.add(listener);
+        sync();
+        return () => {
+          listeners.delete(listener);
+          sync();
+        };
+      };
+      const onPrefs = ({ detail }) => {
+        sync();
+        if (snapshot && (detail?.key === 'balanceDecimals' || detail?.key === 'balanceThreshold')) {
+          publish({ ...snapshot });
+        }
+      };
+      ctx.effect(() => {
+        window.addEventListener('dcc-prefs-changed', onPrefs);
+        document.addEventListener('visibilitychange', sync);
+        return () => {
+          disposed = true;
+          window.removeEventListener('dcc-prefs-changed', onPrefs);
+          document.removeEventListener('visibilitychange', sync);
+          sync();
+        };
+      }, `${NAME}: balance polling`);
 
-      /* 只根据已拿到的余额重算显示与「是否低于阈值」。
-         设置页改阈值或小数位时立即调用，否则要等下一分钟拉余额才生效。 */
-      const recalc = () => {
-        if (rawAmount === null) return;
+      function BalancePill() {
+        const balance = React.useSyncExternalStore(subscribe, getSnapshot);
+        if (!balance) return null;
         const prefs = readPrefs();
         const digits = Number(prefs.balanceDecimals);
-        const decimals = Number.isFinite(digits) && digits >= 2 && digits <= 6 ? Math.round(digits) : 2;
-        text = `${symbol}${rawAmount.toFixed(decimals)}`;
-        const limit = Number(prefs.balanceThreshold);
-        low = Number.isFinite(limit) && rawAmount < limit;
-        sync();
-      };
+        const decimals = Number.isInteger(digits) && digits >= 2 && digits <= 6 ? digits : 2;
+        const { amount, currency } = balance;
+        const symbol = currency === 'CNY' ? '¥' : currency === 'USD' ? '$' : `${currency || ''} `;
+        return h('span', { className: 'dcc-balance' },
+          h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
+            h('rect', { x: 1.5, y: 4, width: 13, height: 9, rx: 2.5 }),
+            h('path', { d: 'M1.5 7.2h13' }),
+            h('circle', { cx: 11.6, cy: 9.8, r: 0.9, fill: 'currentColor', stroke: 'none' })),
+          isZh() ? '余额' : 'Balance',
+          h('span', { 'data-low': amount < Number(prefs.balanceThreshold) }, `${symbol}${amount.toFixed(decimals)}`));
+      }
 
-      const onThreshold = () => recalc();
-
-      const load = async () => {
-        try {
-          /* 必须用 ctx.get('remote')：点号访问 ctx.remote.* 会被 trace，
-             只有在 inject 了该服务的上下文里才可读，渲染回调里拿不到。 */
-          const remote = typeof ctx.get === 'function' ? ctx.get('remote') : null;
-          const account = remote !== null && typeof remote === 'object' ? remote.account : undefined;
-          if (account === undefined || typeof account.getBalance !== 'function') return;
-          const res = await account.getBalance(identity());
-          if (!res || res.ok !== true) return;
-          const value = res.value;
-          if (!value || value.status !== 'ready') return;
-          const wallets = Array.isArray(value.value) ? value.value : [];
-          const wallet = wallets.find((w) => w.currency === 'CNY') || wallets[0];
-          if (!wallet || typeof wallet.balance !== 'string') return;
-          const amount = Number(wallet.balance);
-          if (!Number.isFinite(amount)) return;
-          rawAmount = amount;
-          symbol = wallet.currency === 'CNY' ? '¥' : '$';
-          recalc();
-        } catch {
-          /* 未登录或接口不可用：不显示余额 */
-        }
-      };
-
-
-      window.addEventListener('dcc-balance-threshold', onThreshold);
-      /* 开关切换后立刻按已拿到的数据重算，不必等下一次轮询 */
-      const onPrefs = (event) => {
-        if (!event.detail) return;
-        /* 小数位数变化也要立刻重算，否则要关掉设置面板才看到效果 */
-        if (event.detail.key === 'showBalance' || event.detail.key === 'balanceDecimals') recalc();
-      };
-      window.addEventListener('dcc-prefs-changed', onPrefs);
-      load();
-      refresh = window.setInterval(load, 40000);
-
-      return () => {
-        window.removeEventListener('dcc-balance-threshold', onThreshold);
-        window.removeEventListener('dcc-prefs-changed', onPrefs);
-        if (refresh !== null) window.clearInterval(refresh);
-        document.documentElement.style.removeProperty('--dcc-balance-text');
-        delete document.documentElement.dataset.dccBalanceLow;
-      };
+      ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
+        name: 'conversation.composer.dock', id: `${NAME}.balance`, order: 2,
+      }, BalancePill));
     }
 
 
@@ -2768,14 +3139,15 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
     /**
      * 启动遮罩：宿主的加载页退场、应用界面渲染出来之后，本插件注入的样式
      * 还要再落一次，中间能看到一次布局跳变。这里等界面真正出现（侧栏根节点
-     * 就位且有尺寸）再多等一帧，然后盖 500ms 再淡出。
+     * 就位且有尺寸）后盖 500ms 再淡出。
      */
     function installBootCover(prefs) {
       if (!prefs.enabled) return () => {};
       let cover = null;
       let themeObserver = null;
       let bootObserver = null;
-      let rafId = 0;
+      let readyTimer = 0;
+      const deadline = Date.now() + 10000;
       let fadeTimer = 0;
       let removeTimer = 0;
       let disposed = false;
@@ -2788,9 +3160,10 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       };
 
       const wait = () => {
-        if (disposed) return;
+        /* 侧栏可能一直隐藏，超时后不再扫描，也不在用户操作中途补遮罩。 */
+        if (disposed || Date.now() >= deadline) return;
         if (!ready()) {
-          rafId = window.requestAnimationFrame(wait);
+          readyTimer = window.setTimeout(wait, 100);
           return;
         }
         makeCover();
@@ -2861,12 +3234,11 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         wait();
       }
 
-      wait();
       return () => {
         disposed = true;
         if (bootObserver !== null) bootObserver.disconnect();
         if (themeObserver !== null) themeObserver.disconnect();
-        if (rafId !== 0) window.cancelAnimationFrame(rafId);
+        window.clearTimeout(readyTimer);
         window.clearTimeout(fadeTimer);
         window.clearTimeout(removeTimer);
         if (cover !== null) cover.remove();
@@ -2887,6 +3259,25 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         }),
         h('span', { className: 'dcc-track', 'aria-hidden': true },
           h('span', { className: 'dcc-thumb' })));
+    }
+
+    function WidthRow({ title, value, active, disabled, onChange }) {
+      const label = `${value}%`;
+      return h('label', { className: 'dcc-row dcc-width-row' },
+        h('span', { className: 'dcc-row-title' }, title),
+        h('span', { className: 'dcc-width-value' }, active ? label : `${isZh() ? '预设' : 'Preset'} ${label}`),
+        h('div', { className: 'dcc-width-scale' },
+          h('input', {
+            type: 'range', min: 0, max: 100, step: 1, value, disabled,
+            className: 'dcc-width-range', style: { '--dcc-progress': label },
+            'aria-label': title, 'aria-valuemin': 60, 'aria-valuetext': label,
+            onChange: (event) => {
+              const next = clampWidth(event.target.valueAsNumber);
+              event.target.value = String(next);
+              onChange(next);
+            },
+          }),
+          ...[0, 60, 100].map((n) => h('span', { key: n, 'aria-hidden': true }, `${n}%`))));
     }
 
     function Row(props) {
@@ -2932,16 +3323,18 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         savePrefs(next);
         if (typeof window !== 'undefined') window.location.reload();
       };
+      const resize = (key) => (value) => {
+        if (prefs.percentWidths && prefs[key] === value) return;
+        const next = { ...prefs, percentWidths: true, [key]: value };
+        setPrefs(next);
+        savePrefs(next, true);
+      };
       const update = (key) => (value) => {
         setPrefs((current) => {
           const next = { ...current, [key]: value };
           savePrefs(next);
           return next;
         });
-        /* 阈值或小数位变了要立刻重算显示，通知余额模块重算一次 */
-        if ((key === 'balanceThreshold' || key === 'balanceDecimals') && typeof window !== 'undefined') {
-          window.dispatchEvent(new Event('dcc-balance-threshold'));
-        }
         /* 「统一新会话按钮样式」切换后要立刻重建克隆行。
            延后一拍再发：属性由 applyPrefs 在下一次渲染里写入，
            事件如果先到，ensure 读到的还是旧值，看起来就像没反应。 */
@@ -2964,7 +3357,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         }
       };
       return h('div', { className: 'dcc-page' },
-        h('div', { className: 'dcc-title' }, zh ? 'UI 改进' : 'UI improvements'),
+        h('div', { className: 'dcc-title' }, NAME),
         h('p', { className: 'dcc-intro' },
           zh ? '在保持原版 UI 大体布局不变的情况下，进行减小圆角、紧凑化、整洁化、高效化改进，使 UI 视觉更加冷静、专业、高效。同时添加余额显示。大部分改动可在设置中单独开关。' : 'Keeps the overall layout of the stock UI while tightening its radii, spacing and tidiness for a calmer, more professional and more efficient look. Also adds an account balance display. Most changes can be switched on or off individually in Settings.'),
         /* 无组名的操作区：总开关 + 重载前端界面 */
@@ -3081,10 +3474,41 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             onChange: update('compactAlwaysShow'),
           })),
         h('div', { className: 'dcc-group' },
-          h('div', { className: 'dcc-group-title' }, zh ? '性能与用量信息' : 'Performance and usage'),
+          h('div', { className: 'dcc-group-title' }, zh ? '会话宽度' : 'Conversation width'),
+          h(Row, {
+            title: zh ? '使用百分比宽度' : 'Use percentage widths',
+            desc: zh ? '拖动滑杆自动启用，可选范围为会话可用宽度的 60% 到 100%。关闭后恢复 DSH 页面边距。' : 'Moving a slider enables this mode. Choose 60% to 100% of the available pane width. Turn off to restore DSH margins.',
+            checked: prefs.percentWidths,
+            onChange: update('percentWidths'),
+          }),
+          h(Row, {
+            title: zh ? '输入框与消息正文等宽' : 'Match composer width to messages',
+            desc: zh ? '开启时两条滑杆同步，关闭后可分别调整。' : 'Move both sliders together. Turn off to adjust them independently.',
+            checked: prefs.matchComposerWidth,
+            onChange: update('matchComposerWidth'),
+          }),
+          h(WidthRow, {
+            title: zh ? '正文宽度' : 'Message width',
+            value: prefs.messageWidth, active: prefs.percentWidths, disabled: !prefs.enabled,
+            onChange: resize('messageWidth'),
+          }),
+          h(WidthRow, {
+            title: zh ? '输入框宽度' : 'Composer width',
+            value: prefs.matchComposerWidth ? prefs.messageWidth : prefs.composerWidth,
+            active: prefs.percentWidths, disabled: !prefs.enabled,
+            onChange: resize(prefs.matchComposerWidth ? 'messageWidth' : 'composerWidth'),
+          })),
+        h('div', { className: 'dcc-group' },
+          h('div', { className: 'dcc-group-title' }, zh ? '输入区与用量信息' : 'Composer and usage'),
+          h(Row, {
+            title: zh ? '紧凑显示目标与 WSL 提示' : 'Compact goal and WSL notices',
+            desc: zh ? '缩小目标栏间距，空间足够时并排显示运行环境标题与提示。' : 'Tighten goal spacing and show the WSL heading and message side by side when space allows.',
+            checked: prefs.compactComposerNotices,
+            onChange: update('compactComposerNotices'),
+          }),
           h(Row, {
             title: zh ? '优化布局' : 'Optimize layout',
-            desc: zh ? '优化输入框下方性能与用量布局，将数据分布在左右两侧平衡视觉重心。' : 'Improve the layout of the performance and usage row, spreading the data across both sides to balance the visual weight.',
+            desc: zh ? '统计栏与输入框对齐，上下文用量靠右，空间不足时自动换行。' : 'Align stats with the composer, keep context usage on the right and wrap on narrow screens.',
             checked: prefs.optimizeStatsLayout,
             onChange: update('optimizeStatsLayout'),
           }),
@@ -3120,7 +3544,15 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
               value: String(prefs.balanceDecimals),
               'aria-label': zh ? '余额小数位数' : 'Balance decimal places',
               onChange: (event) => update('balanceDecimals')(Number(event.target.value)),
-            }, [2, 3, 4, 5, 6].map((n) => h('option', { key: n, value: String(n) }, `${n} 位`))))),
+            }, [2, 3, 4, 5, 6].map((n) => h('option', { key: n, value: String(n) }, zh ? `${n} 位` : String(n)))))),
+        h('div', { className: 'dcc-group' },
+          h('div', { className: 'dcc-group-title' }, zh ? '插件管理' : 'Plugin management'),
+          h(Row, {
+            title: zh ? '显示一键更新按钮' : 'Show Update all button',
+            desc: zh ? '在插件页「刷新」左侧检查第三方 npm 插件，确认版本后批量更新。' : 'Check third-party npm plugins from the button next to Refresh and confirm versions before updating.',
+            checked: prefs.pluginUpdates,
+            onChange: update('pluginUpdates'),
+          })),
         h('div', { className: 'dcc-group' },
           h('div', { className: 'dcc-group-title' }, zh ? '规范化' : 'Normalization'),
           h(Row, {
@@ -3165,8 +3597,8 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           h('p', { className: 'dcc-meta' },
             /* 中文之间用一个全角空格（\u3000）分隔，比两个半角空格更稳 */
             zh
-              ? `版本：${VERSION}\u3000更新日期：${UPDATED}\n此版本基于 DSH v0.3.0-rc.2 测试`
-              : `Version: ${VERSION}  Updated: ${UPDATED}\nTested on DSH v0.3.0-rc.2`),
+              ? `版本 ${VERSION}\u3000更新日期 ${UPDATED}\n支持 DSH v0.3.0-rc.2 及以上版本`
+              : `Version ${VERSION}  Updated ${UPDATED}\nRequires DSH v0.3.0-rc.2 or later`),
           h('button', {
             type: 'button',
             className: 'dcc-reset',
@@ -3178,9 +3610,9 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             'aria-hidden': 'true',
             onClick: () => setConfirmReset(false),
           }),
-          h('div', { className: 'dcc-modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': zh ? '重置 UI 改进选项' : 'Reset UI improvements' },
+          h('div', { className: 'dcc-modal-card', role: 'dialog', 'aria-modal': 'true', 'aria-label': zh ? `重置 ${NAME} 设置` : `Reset ${NAME} settings` },
             h('div', { className: 'dcc-modal-content' },
-              h('div', { className: 'dcc-modal-title' }, zh ? '重置 UI 改进选项' : 'Reset UI improvements'),
+              h('div', { className: 'dcc-modal-title' }, zh ? `重置 ${NAME} 设置` : `Reset ${NAME} settings`),
               h('div', { className: 'dcc-modal-body' }, zh ? '将会重置本插件的所有设置项到默认状态。' : 'Every option in this plugin will be reset to its default.')),
             h('div', { className: 'dcc-modal-actions' },
               h('button', { type: 'button', className: 'dcc-modal-btn', onClick: () => setConfirmReset(false) }, zh ? '取消' : 'Cancel'),
@@ -3198,10 +3630,8 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
     }
 
     return {
-      name: 'dsh-ui-alt',
-      /* remote.account 是独立服务 key，和不声明就等于没有；
-         只在 inject 里写上，ctx.get('remote').account 才可用。 */
-      inject: ['slots', 'remote', 'remote.account'],
+      name: NAME,
+      inject: ['slots'],
       apply(ctx) {
         ctx.effect(() => {
           applyPrefs(readPrefs());
@@ -3210,7 +3640,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             removeCss = styles.insert(css);
           } else {
             const tag = document.createElement('style');
-            tag.setAttribute('data-dsh-ui-alt', '');
+            tag.setAttribute('data-dsh-ui-plus', '');
             tag.textContent = css;
             document.head.appendChild(tag);
             removeCss = () => tag.remove();
@@ -3218,7 +3648,6 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           const removeNewSessionRow = installNewSessionRow();
           const removeRowActionFilter = installRowActionFilter();
           const removeViewSwitcher = installViewSwitcher();
-          const removeBalance = installBalancePill(ctx);
           const removeBootCover = installBootCover(readPrefs());
           const removePluginPin = installNavToggle();
           const removeMenuOrigin = installMenuOrigin();
@@ -3230,9 +3659,8 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           return () => {
             removeCss();
             removeNewSessionRow();
-              removeRowActionFilter();
+            removeRowActionFilter();
             removeViewSwitcher();
-            removeBalance();
             removeBootCover();
             removePluginPin();
             removeMenuOrigin();
@@ -3241,39 +3669,26 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             removeBootHint();
             removeFirstRun();
             removeDialogExit();
-            const root = document.documentElement;
-            delete root.dataset.dccRadius;
-            delete root.dataset.dccNew;
-            delete root.dataset.dccDim;
-            delete root.dataset.dccEnabled;
-            delete root.dataset.dccLogo;
-            delete root.dataset.dccDot;
-            delete root.dataset.dccFont;
-            delete root.dataset.dccTextDim;
-            delete root.dataset.dccTransition;
-            delete root.dataset.dccMenuBlur;
-            delete root.dataset.dccRowButtons;
-            delete root.dataset.dccCompactHeader;
-            delete root.dataset.dccCollapse;
-            delete root.dataset.dccStats;
-            delete root.dataset.dccBalance;
-            delete root.dataset.dccPointer;
-            delete root.dataset.dccSelect;
+            clearPrefsAttributes();
           };
-        }, 'dsh-ui-alt: styles and preference attributes');
+        }, `${NAME}: styles and preference attributes`);
+
+        /* 仅余额依赖账户服务。兼容 0.3 的点号写法，0.4 会规范化为 remote:account。 */
+        ctx.inject(['slots', 'remote', 'remote.account'], installBalancePill);
+        ctx.inject(['remote', 'remote:pluginManager'], installUpdateButton);
 
         ctx.slots.inject('settings.section', () => ctx.slots.register({
           name: 'settings.section',
-          id: 'ui-alt',
+          id: 'ui-plus',
           order: 90,
-          label: () => (isZh() ? 'UI 改进' : 'UI improvements'),
+          label: () => NAME,
         }, Section));
 
         ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
           name: 'settings.section.icon',
-          id: 'ui-alt',
+          id: 'ui-plus',
           order: 90,
-          label: () => 'UI improvements',
+          label: () => NAME,
         }, SectionIcon));
       },
     };
