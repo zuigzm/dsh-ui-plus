@@ -92,32 +92,15 @@ async function ensureExecutionHost(manager) {
   }
 }
 
-async function ensureWslEnv(manager) {
-  try {
-    return await enableOrInstall(manager, WSL_ENV, true);
-  } catch (error) {
-    if (error.code === 'not-found' || error.code === 'not-a-bundle') {
-      return { application: 'skipped', skipped: true, reason: messageOf(error) };
-    }
-    throw error;
-  }
-}
-
 async function install(manager) {
   const executionHost = await ensureExecutionHost(manager);
-  let wslEnv;
-  try {
-    wslEnv = await ensureWslEnv(manager);
-  } catch (error) {
-    wslEnv = { application: 'failed', error: messageOf(error) };
-  }
   const status = await check(manager);
   return {
     ok: true,
     executionHost,
-    wslEnv,
+    wslEnv: status.wslEnv,
     status,
-    restart: executionHost.restart === true || wslEnv.restart === true,
+    restart: executionHost.restart === true,
   };
 }
 
@@ -181,4 +164,4 @@ export function installExecutionHost(ctx) {
   });
 }
 
-export const _internal = { EXEC_HOST, WSL_ENV, check, ensureExecutionHost, ensureWslEnv, install, autoEnsureExecutionHost };
+export const _internal = { EXEC_HOST, WSL_ENV, check, ensureExecutionHost, install, autoEnsureExecutionHost };

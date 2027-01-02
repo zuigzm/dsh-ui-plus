@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { _internal, installExecutionHost } from '../execution-host.js';
 
-const { EXEC_HOST, WSL_ENV, check, ensureExecutionHost, ensureWslEnv, install, autoEnsureExecutionHost } = _internal;
+const { EXEC_HOST, WSL_ENV, check, ensureExecutionHost, install, autoEnsureExecutionHost } = _internal;
 const bundle = (name, extra = {}) => ({ name, installed: true, enabled: false, availability: 'profile', version: '1.0.0', ...extra });
 
 function manager(options = {}) {
@@ -63,44 +63,38 @@ test('缺失的 Execution Host 先 inspect，再按固定版本安装并启用',
   assert.ok(installCall[2].requestId);
 });
 
-test('已安装但停用的 WSL 插件只启用；缺失且可查询时自动安装', async () => {
+test('只检查 dsh-plugin-wsl-env 的安装状态，不自动安装或启用', async () => {
   const disabled = manager({ bundles: { [WSL_ENV]: bundle(WSL_ENV) } });
-  await ensureWslEnv(disabled);
-  assert.deepEqual(disabled.calls, [
-    ['listBundles', [WSL_ENV]],
-    ['setBundleEnabled', WSL_ENV, true],
-  ]);
+  const status = await check(disabled);
+  assert.equal(status.wslEnv.installed, true);
+  assert.equal(status.wslEnv.enabled, false);
+  assert.equal(disabled.calls.filter(call => call[0] === 'setBundleEnabled' || call[0] === 'installBundle').length, 0);
 
   const missing = manager({ inspect: () => ({ status: 'accepted', name: WSL_ENV, version: '0.47.0', bundle: true, registry: 'https://registry.example/' }) });
-  const result = await ensureWslEnv(missing);
-  assert.equal(result.application, 'applied');
-  assert.equal(missing.calls.filter(call => call[0] === 'installBundle').length, 1);
+  const missingStatus = await check(missing);
+  assert.equal(missingStatus.wslEnv.installed, false);
+  assert.equal(missing.calls.filter(call => call[0] === 'installBundle' || call[0] === 'inspect').length, 0);
 });
 
-test('安装流程先启用 Execution Host，再自动安装可用的 WSL 插件并汇总重启状态', async () => {
-  const bundles = {};
+test('安装流程只启用 Execution Host，不安装或启用 WSL 插件', async () => {
+  const bundles = {
+    [WSL_ENV]: bundle(WSL_ENV, { enabled: false }),
+    [EXEC_HOST]: bundle(EXEC_HOST, { enabled: false }),
+  };
   const app = manager({
     bundles,
-    inspect(name) {
-      if (name === EXEC_HOST) return { status: 'accepted', name, version: '0.4.1', bundle: true, registry: 'https://registry.example/' };
-      return { status: 'accepted', name, version: '0.47.0', bundle: true, registry: 'https://registry.example/' };
-    },
     enable(name) { bundles[name] = bundle(name, { enabled: true }); return { application: 'applied' }; },
-    install(spec) {
-      const name = spec.startsWith('@') ? `@${spec.slice(1).split('@')[0]}` : spec.split('@')[0];
-      bundles[name] = bundle(name, { enabled: true, installed: true });
-      return { application: name === EXEC_HOST ? 'restart-required' : 'applied', step: 'install', bundle: name };
-    },
   });
   const result = await install(app);
   assert.equal(result.ok, true);
-  assert.equal(result.restart, true);
-  assert.deepEqual(app.calls.filter(call => call[0] === 'installBundle').map(call => call[1]), [`${EXEC_HOST}@0.4.1`, `${WSL_ENV}@0.47.0`]);
   assert.equal(result.status.executionHost.enabled, true);
-  assert.equal(result.status.wslEnv.enabled, true);
+  assert.equal(result.status.wslEnv.installed, true);
+  assert.equal(result.status.wslEnv.enabled, false);
+  assert.equal(app.calls.filter(call => call[0] === 'installBundle').length, 0);
+  assert.deepEqual(app.calls.filter(call => call[0] === 'setBundleEnabled'), [['setBundleEnabled', EXEC_HOST, true]]);
 });
 
-test('找不到 dsh-plugin-wsl-env 时跳过并保留 Execution Host 安装结果', async () => {
+test('WSL 插件未安装时只检查状态，仍可手动启用 Execution Host', async () => {
   const bundles = { [EXEC_HOST]: bundle(EXEC_HOST, { enabled: false }) };
   const app = manager({
     bundles,
@@ -109,7 +103,7 @@ test('找不到 dsh-plugin-wsl-env 时跳过并保留 Execution Host 安装结�
   });
   const result = await install(app);
   assert.equal(result.executionHost.application, 'applied');
-  assert.equal(result.wslEnv.skipped, true);
+  assert.equal(result.wslEnv.installed, false);
   assert.equal(result.status.executionHost.enabled, true);
   assert.equal(app.calls.filter(call => call[0] === 'installBundle').length, 0);
 });

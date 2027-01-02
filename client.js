@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
     const NAME = 'dsh-ui-plus';
     const STORAGE_KEY = `${NAME}:prefs:v1`;
     /* 发版时与 package.json 的 version 一起改：设置页底部会显示这两个值 */
-    const VERSION = '0.3.0';
+    const VERSION = '0.3.1';
     const UPDATED = '2027-01-02';
     const DEFAULTS = {
       radiusDensity: true,
@@ -3781,13 +3781,14 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
         try {
           const result = await executionHostCommand('install');
           if (id !== revision.current) return;
+          const wsl = result.status?.wslEnv;
           const note = result.restart
             ? t('已启用，请重启 DSH 使扩展生效。', 'Enabled. Restart DSH to apply.')
-            : result.wslEnv?.skipped
-              ? t('已启用 Execution Host；未找到 dsh-plugin-wsl-env，已跳过。', 'Execution Host enabled; dsh-plugin-wsl-env was not found and was skipped.')
-              : result.wslEnv?.error
-                ? t(`Execution Host 已启用；dsh-plugin-wsl-env 安装失败：${result.wslEnv.error}`, `Execution Host enabled; dsh-plugin-wsl-env failed: ${result.wslEnv.error}`)
-                : t('已完成。', 'Done.');
+            : !wsl?.installed
+              ? t('Execution Host 已启用；dsh-plugin-wsl-env 未安装，仅检查状态。', 'Execution Host enabled; dsh-plugin-wsl-env is not installed and was only checked.')
+              : wsl.enabled
+                ? t('已完成；dsh-plugin-wsl-env 已安装并启用。', 'Done; dsh-plugin-wsl-env is installed and enabled.')
+                : t('Execution Host 已启用；dsh-plugin-wsl-env 已安装，未启用。', 'Execution Host enabled; dsh-plugin-wsl-env is installed but disabled.');
           setState({ phase: 'ready', data: result.status, note });
         } catch (error) {
           if (id !== revision.current) return;
@@ -3806,14 +3807,13 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
       const exec = data?.executionHost;
       const wsl = data?.wslEnv;
       const execReady = exec?.enabled === true && !exec.error;
-      const wslReady = wsl?.enabled === true && !wsl.error;
       const execLabel = !exec ? t('未知', 'Unknown')
         : exec.enabled ? (exec.error ? t(`已开启，但存在错误：${exec.error}`, `Enabled with an error: ${exec.error}`) : t('已开启', 'Enabled'))
           : exec.installed || exec.availability === 'installation' ? t('未开启（已安装，可启用）', 'Disabled (installed)') : t('未安装', 'Not installed');
       const wslLabel = !wsl ? t('未知', 'Unknown')
         : wsl.enabled ? (wsl.error ? t(`已安装但启用失败：${wsl.error}`, `Installed but failed to enable: ${wsl.error}`) : t('已安装并启用', 'Installed and enabled'))
           : wsl.installed ? t('已安装，未启用', 'Installed but disabled') : t('未安装', 'Not installed');
-      const needsInstall = !execReady || !wslReady;
+      const needsInstall = !execReady;
       return h('div', { className: 'dcc-env-status' },
         state.phase === 'checking' && h('div', null, t('正在检查 Execution Host…', 'Checking Execution Host…')),
         state.phase === 'installing' && h('div', null, t('正在安装并启用扩展，请稍候…', 'Installing and enabling extensions…')),
@@ -3825,9 +3825,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           needsInstall && state.phase !== 'checking' && h('button', {
             type: 'button', className: 'dcc-action', disabled: busy,
             onClick: () => void install(),
-          }, !execReady
-            ? t('安装并启用 Execution Host', 'Install and enable Execution Host')
-            : t('安装并启用 dsh-plugin-wsl-env', 'Install and enable dsh-plugin-wsl-env')),
+          }, t('安装并启用 Execution Host', 'Install and enable Execution Host')),
           h('button', {
             type: 'button', className: 'dcc-action', disabled: busy,
             onClick: () => void check(),
@@ -4089,7 +4087,7 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           h('div', { className: 'dcc-group-title' }, zh ? '实验性功能' : 'Experimental'),
           h(Row, {
             title: zh ? 'Execution Host 环境检查' : 'Execution Host environment check',
-            desc: zh ? '检查官方 Execution Host 是否开启；未开启时显示安装按钮。按钮还会检查并自动安装可用的 dsh-plugin-wsl-env。' : 'Check whether the official Execution Host is enabled. When it is off, show an install button that also checks and installs dsh-plugin-wsl-env when available.',
+            desc: zh ? '检查官方 Execution Host 是否开启；未开启时显示安装按钮。只检查 dsh-plugin-wsl-env 是否已安装，不会自动安装或启用它。' : 'Check whether the official Execution Host is enabled. When it is off, show an install button. dsh-plugin-wsl-env is checked only; it is never installed or enabled automatically.',
             checked: prefs.experimentalExecHost,
             onChange: update('experimentalExecHost'),
           }),

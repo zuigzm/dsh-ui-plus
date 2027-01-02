@@ -4,6 +4,14 @@
 
 本页按时间倒序记录 `dsh-ui-plus` 的版本变更。项目首页只展示最新一次更新的摘要。
 
+## v0.3.1 · 2027-01-02
+
+### 修正 WSL 插件处理
+
+- `dsh-plugin-wsl-env` 只检查安装状态，不会自动安装或启用；未安装时只显示 Execution Host 安装按钮。
+- 只有检测到 `dsh-plugin-wsl-env` 已安装时，`dsh-ui-plus` 首次加载才会自动检查并补齐 Execution Host；未安装时不自动安装 Execution Host。
+- 手动安装按钮只处理 Execution Host，不再尝试安装或启用 WSL 插件。
+
 ## v0.3.0 · 2027-01-02
 
 ### 实验性环境检查

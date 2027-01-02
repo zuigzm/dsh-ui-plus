@@ -6,11 +6,11 @@
 
 ## 最新更新
 
-### v0.3.0 · 2027-01-02
+### v0.3.1 · 2027-01-02
 
-- 新增[实验性功能](#execution-host-检查)：检查官方 Execution Host 是否开启；未开启时显示安装或启用按钮。
-- 安装并首次加载 `dsh-ui-plus` 时，先检查 `dsh-plugin-wsl-env` 是否已安装；只有它已安装时，才自动检查并补齐 Execution Host，未安装则跳过。
-- 手动安装按钮还会检查 `dsh-plugin-wsl-env`：如果 npm 仓库中存在且兼容，则自动安装并启用；找不到时跳过并保留 Execution Host 的安装结果。
+- 修正 `dsh-plugin-wsl-env` 的自动处理：只检查是否已安装，不会自动安装或启用。
+- 安装并首次加载 `dsh-ui-plus` 时，只有检测到 `dsh-plugin-wsl-env` 已安装，才自动检查并补齐 Execution Host；未安装时只显示安装按钮。
+- 手动安装按钮只处理 Execution Host。
 - 所有检查和安装操作由 DSH 内置插件管理器执行，不绕过兼容性检查、构建脚本审批或回滚机制。
 
 [查看本次更新详情及全部版本记录 →](./CHANGELOG.md)
@@ -168,10 +168,10 @@ WSL 提示由 `dsh-plugin-wsl-env` 提供。本插件仅调整排版，保留原
 
 在「设置 → UI增强 → 实验性功能」中开启「Execution Host 环境检查」（默认开启）。面板会读取 DSH 当前 profile 的扩展包状态：
 
-**安装时自动补齐**：安装并首次加载 `dsh-ui-plus` 后，插件会先检查 `dsh-plugin-wsl-env` 是否已安装。只有它已安装时，才会继续检查 Execution Host；如果 Execution Host 未开启或未安装，会通过 DSH 插件管理器自动启用/安装。若 WSL 插件未安装，则跳过自动补齐。该检查每个宿主进程执行一次，并在插件加载完成后延迟运行。
+**安装时自动补齐**：安装并首次加载 `dsh-ui-plus` 后，插件会先检查 `dsh-plugin-wsl-env` 是否已安装。只有它已安装时，才会继续检查 Execution Host；如果 Execution Host 未开启或未安装，会通过 DSH 插件管理器自动启用/安装。若 WSL 插件未安装，则不会自动安装 Execution Host，只显示安装按钮。该检查每个宿主进程执行一次，并在插件加载完成后延迟运行。
 
 - **Execution Host**：检查官方 `@deepseek-ai/dsh-client-ui-exec-host` 是否已启用。未开启时显示「安装并启用 Execution Host」按钮；如果该扩展包已随 DSH 提供或已安装，只切换启用状态，不重复下载。
-- **dsh-plugin-wsl-env**：安装或启用 Execution Host 后，检查该插件是否已安装。已安装但停用时自动启用；未安装时通过 DSH 插件管理器查询 npm 仓库，只有查到可安装的 bundle 才自动安装，找不到时跳过。
+- **dsh-plugin-wsl-env**：只检查该插件是否已安装及其启用状态，不会自动安装或启用。未安装时仍可通过「安装并启用 Execution Host」按钮手动处理 Execution Host。
 - 操作完成后显示当前状态。若宿主返回 `restart-required`，请按提示重启 DSH 后生效。
 
 此功能只调用 DSH 的 `pluginManager` 接口，不直接修改 profile 文件；安装失败时会显示原因，不会把失败伪装成成功。仅适用于提供这些插件管理接口的 DSH 版本。
