@@ -7,8 +7,8 @@ window.__ModuleLoader__.load({
     const NAME = 'dsh-ui-plus';
     const STORAGE_KEY = `${NAME}:prefs:v1`;
     /* 发版时与 package.json 的 version 一起改：设置页底部会显示这两个值 */
-    const VERSION = '0.2.1';
-    const UPDATED = '2026-12-30';
+    const VERSION = '0.3.0';
+    const UPDATED = '2027-01-02';
     const DEFAULTS = {
       radiusDensity: true,
       invertNewSession: true,
@@ -38,6 +38,7 @@ window.__ModuleLoader__.load({
       compactComposerNotices: true,
       optimizeStatsLayout: true,
       pluginUpdates: true,
+      experimentalExecHost: true,
       showBalance: true,
       balanceThreshold: 3,
       balanceDecimals: 2,
@@ -371,6 +372,8 @@ html[data-dcc-session-delete="on"] [data-slot="sidebar.workspaces.session.menu.i
 .dcc-window-controls .dcc-action:disabled { opacity: .45; }
 .dcc-window-status { padding: 4px 2px 12px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
 .dcc-window-status[role="alert"] { color: var(--dsw-alias-state-warn-primary, #b57616); }
+.dcc-env-status { display: flex; flex-direction: column; gap: 2px; padding: 0 2px 10px; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-secondary); }
+.dcc-env-status [role="alert"] { color: var(--dsw-alias-state-warn-primary, #b57616); }
 /* 总开关关闭时，下面所有分组置灰且不可操作（第一个组是总开关本身，跳过） */
 html[data-dcc-enabled="off"] .dcc-page .dcc-group:not(.dcc-primary) {
   opacity: .4;
@@ -3739,6 +3742,98 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
           button('reset', t('居中重置', 'Reset and center')), button('status', t('刷新', 'Refresh'))));
     }
 
+    async function executionHostCommand(action) {
+      const response = await fetch('/api/dsh-ui-plus/execution-host', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.ok !== true) {
+        throw new Error(result?.error || (isZh() ? '无法连接 DSH 主进程' : 'Could not reach the DSH host'));
+      }
+      return result;
+    }
+
+    function ExperimentalEnvPanel({ prefs, zh }) {
+      const t = (cn, en) => zh ? cn : en;
+      const [state, setState] = React.useState({ phase: 'checking' });
+      const [busy, setBusy] = React.useState(false);
+      const revision = React.useRef(0);
+      const active = prefs.enabled && prefs.experimentalExecHost;
+      const errorText = error => error?.message || String(error || t('未知错误', 'Unknown error'));
+      async function check() {
+        const id = ++revision.current;
+        setState({ phase: 'checking' });
+        try {
+          const result = await executionHostCommand('check');
+          if (id !== revision.current) return;
+          setState({ phase: 'ready', data: result });
+        } catch (error) {
+          if (id !== revision.current) return;
+          setState({ phase: 'error', error: errorText(error) });
+        }
+      }
+      async function install() {
+        if (busy) return;
+        const id = ++revision.current;
+        setBusy(true);
+        setState({ phase: 'installing' });
+        try {
+          const result = await executionHostCommand('install');
+          if (id !== revision.current) return;
+          const note = result.restart
+            ? t('已启用，请重启 DSH 使扩展生效。', 'Enabled. Restart DSH to apply.')
+            : result.wslEnv?.skipped
+              ? t('已启用 Execution Host；未找到 dsh-plugin-wsl-env，已跳过。', 'Execution Host enabled; dsh-plugin-wsl-env was not found and was skipped.')
+              : result.wslEnv?.error
+                ? t(`Execution Host 已启用；dsh-plugin-wsl-env 安装失败：${result.wslEnv.error}`, `Execution Host enabled; dsh-plugin-wsl-env failed: ${result.wslEnv.error}`)
+                : t('已完成。', 'Done.');
+          setState({ phase: 'ready', data: result.status, note });
+        } catch (error) {
+          if (id !== revision.current) return;
+          setState({ phase: 'error', error: errorText(error) });
+        } finally {
+          if (id === revision.current) setBusy(false);
+        }
+      }
+      React.useEffect(() => {
+        if (active) void check();
+        else { setBusy(false); setState({ phase: 'checking' }); }
+        return () => { revision.current++; };
+      }, [active]);
+      if (!active) return null;
+      const data = state.data;
+      const exec = data?.executionHost;
+      const wsl = data?.wslEnv;
+      const execReady = exec?.enabled === true && !exec.error;
+      const wslReady = wsl?.enabled === true && !wsl.error;
+      const execLabel = !exec ? t('未知', 'Unknown')
+        : exec.enabled ? (exec.error ? t(`已开启，但存在错误：${exec.error}`, `Enabled with an error: ${exec.error}`) : t('已开启', 'Enabled'))
+          : exec.installed || exec.availability === 'installation' ? t('未开启（已安装，可启用）', 'Disabled (installed)') : t('未安装', 'Not installed');
+      const wslLabel = !wsl ? t('未知', 'Unknown')
+        : wsl.enabled ? (wsl.error ? t(`已安装但启用失败：${wsl.error}`, `Installed but failed to enable: ${wsl.error}`) : t('已安装并启用', 'Installed and enabled'))
+          : wsl.installed ? t('已安装，未启用', 'Installed but disabled') : t('未安装', 'Not installed');
+      const needsInstall = !execReady || !wslReady;
+      return h('div', { className: 'dcc-env-status' },
+        state.phase === 'checking' && h('div', null, t('正在检查 Execution Host…', 'Checking Execution Host…')),
+        state.phase === 'installing' && h('div', null, t('正在安装并启用扩展，请稍候…', 'Installing and enabling extensions…')),
+        state.phase === 'error' && h('div', { role: 'alert' }, t(`检查或安装失败：${state.error}`, `Check or installation failed: ${state.error}`)),
+        data && h('div', null, `Execution Host：${execLabel}`),
+        data && h('div', null, `dsh-plugin-wsl-env：${wslLabel}`),
+        state.note && h('div', null, state.note),
+        h('div', { className: 'dcc-window-controls' },
+          needsInstall && state.phase !== 'checking' && h('button', {
+            type: 'button', className: 'dcc-action', disabled: busy,
+            onClick: () => void install(),
+          }, !execReady
+            ? t('安装并启用 Execution Host', 'Install and enable Execution Host')
+            : t('安装并启用 dsh-plugin-wsl-env', 'Install and enable dsh-plugin-wsl-env')),
+          h('button', {
+            type: 'button', className: 'dcc-action', disabled: busy,
+            onClick: () => void check(),
+          }, t('重新检查', 'Check again'))));
+    }
+
     function Section() {
       const [prefs, setPrefs] = React.useState(readPrefs);
       const [confirmReset, setConfirmReset] = React.useState(false);
@@ -3990,6 +4085,15 @@ html[data-dcc-logo="hidden"] [class*="_logoRow"] {
             checked: prefs.pluginUpdates,
             onChange: update('pluginUpdates'),
           })),
+        h('div', { className: 'dcc-group' },
+          h('div', { className: 'dcc-group-title' }, zh ? '实验性功能' : 'Experimental'),
+          h(Row, {
+            title: zh ? 'Execution Host 环境检查' : 'Execution Host environment check',
+            desc: zh ? '检查官方 Execution Host 是否开启；未开启时显示安装按钮。按钮还会检查并自动安装可用的 dsh-plugin-wsl-env。' : 'Check whether the official Execution Host is enabled. When it is off, show an install button that also checks and installs dsh-plugin-wsl-env when available.',
+            checked: prefs.experimentalExecHost,
+            onChange: update('experimentalExecHost'),
+          }),
+          h(ExperimentalEnvPanel, { prefs, zh })),
         h('div', { className: 'dcc-group' },
           h('div', { className: 'dcc-group-title' }, zh ? '规范化' : 'Normalization'),
           h(Row, {

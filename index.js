@@ -1,5 +1,6 @@
 import { installWindowMemory } from './window-memory/host.js';
 import { installGitHubCheck } from './github-update.js';
+import { installExecutionHost } from './execution-host.js';
 
 // 与独立版 @local/dsh-session-delete 使用不同的路由，避免重复注册。
 const PATH = '/api/dsh-ui-plus/session-delete';
@@ -83,6 +84,7 @@ async function handleDelete(ctx, request, inFlight) {
 export function apply(ctx) {
   installWindowMemory(ctx);
   installGitHubCheck(ctx);
+  installExecutionHost(ctx);
   ctx.inject(['connection', 'workspaceRegistry', 'sessionPersistence', 'sessions', 'storageDomain'], scope => {
     const inFlight = new Set();
     // DSH 的精确 /api 路由仅向已认证的所有者开放，注册随作用域一起释放。

@@ -23,6 +23,8 @@ function settings(initial = {}) {
       const value = typeof init === 'function' ? init() : init;
       return [value, (next) => { if (typeof next === 'function') next(value); }];
     },
+    useRef(init) { return { current: init }; },
+    useEffect() {},
   };
   const slots = {
     inject: (_, fn) => fn(),

@@ -1,12 +1,12 @@
 {
   "name": "dsh-ui-plus",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "scripts": {
     "test": "node --check client.js && node --check index.js && node --test"
   },
   "private": false,
   "type": "module",
-  "description": "为 DSH 提供 Windows 桌面窗口记忆、会话宽度调整、紧凑导航、余额显示、会话删除和插件批量更新。",
+  "description": "为 DSH 提供 Windows 桌面窗口记忆、Execution Host 环境检查、会话宽度调整、紧凑导航、余额显示、会话删除和插件批量更新。",
   "license": "MIT",
   "author": "zuigzm",
   "engines": {
@@ -37,6 +37,7 @@
   "files": [
     "index.js",
     "github-update.js",
+    "execution-host.js",
     "window-memory/*.js",
     "client.js",
     "cordis.patch.yml",

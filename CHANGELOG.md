@@ -4,6 +4,17 @@
 
 本页按时间倒序记录 `dsh-ui-plus` 的版本变更。项目首页只展示最新一次更新的摘要。
 
+## v0.3.0 · 2027-01-02
+
+### 实验性环境检查
+
+- 在「设置 → UI增强 → 实验性功能」新增 Execution Host 状态检查。未开启时提供安装/启用按钮，并显示 `dsh-plugin-wsl-env` 的安装状态。
+- 已随 DSH 提供或已安装的 Execution Host 使用 `setBundleEnabled` 启用；缺失时通过 `pluginManager.inspect` 核验后再调用 `installBundle`。
+- 启用 Execution Host 后检查 `dsh-plugin-wsl-env`：已安装则启用，未安装且 npm 可查询时自动安装并启用；找不到或安装失败时单独提示。
+- 操作由 DSH 内置插件管理器执行，保留兼容性检查、构建脚本审批和失败回滚；需要重启时显示提示。
+- `dsh-ui-plus` 首次加载时，先检查当前 profile 是否已安装 `dsh-plugin-wsl-env`。只有已安装时才继续检查 Execution Host；未开启或未安装时自动通过 DSH 插件管理器启用或安装，WSL 插件未安装时跳过。
+- 自动检查每个宿主进程执行一次，延迟到插件加载流程结束后运行，避免与 HMR/重载队列互相等待。
+
 ## v0.2.1 · 2026-12-30
 
 ### GitHub 插件更新

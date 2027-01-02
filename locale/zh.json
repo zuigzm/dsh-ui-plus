@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "UI增强（dsh-ui-plus）",
-    "description": "为 DSH 提供 Windows 桌面窗口记忆、会话宽度调整、紧凑导航、余额显示、会话删除和插件批量更新。"
+    "description": "为 DSH 提供 Windows 桌面窗口记忆、Execution Host 环境检查、会话宽度调整、紧凑导航、余额显示、会话删除和插件批量更新。"
   }
 }

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "dsh-ui-plus",
-    "description": "Restore the DSH desktop window on Windows, adjust conversation widths, compact navigation, view balances, delete sessions and update plugins in batches."
+    "description": "Restore the DSH desktop window on Windows, check Execution Host and WSL environment, adjust conversation widths, compact navigation, view balances, delete sessions and update plugins in batches."
   }
 }
